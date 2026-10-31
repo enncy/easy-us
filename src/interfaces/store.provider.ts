@@ -100,11 +100,11 @@ export class MemoryStoreProvider implements StoreProvider {
 	}
 
 	removeChangeListener(listener: EventListener): void {
-		MemoryStoreProvider.tabListeners.forEach((lis, key) => {
+		MemoryStoreProvider.storeListeners.forEach((lis, key) => {
 			const index = lis.findIndex((l) => l === listener);
 			if (index !== -1) {
 				lis.splice(index, 1);
-				MemoryStoreProvider.tabListeners.set(key, lis);
+				MemoryStoreProvider.storeListeners.set(key, lis);
 			}
 		});
 	}
@@ -129,6 +129,10 @@ export class MemoryStoreProvider implements StoreProvider {
  * 油猴存储器
  */
 export class GMStoreProvider implements StoreProvider {
+	/** 待冲刷的 tab 写入队列：同一周期内多次 setTab 合并为一次 GM_getTab + GM_saveTab */
+	private tabPendingWrites = new Map<string, { value: any; resolves: (() => void)[] }>();
+	private tabFlushTimer: any = undefined;
+
 	constructor() {
 		// 当页面首次加载时删除之前的监听数据
 		if (self === top && typeof globalThis.GM_listValues !== 'undefined') {
@@ -138,6 +142,28 @@ export class GMStoreProvider implements StoreProvider {
 				}
 			}
 		}
+		// 页面关闭前冲刷待写入的 tab 数据，防止延迟写入导致的数据丢失
+		window.addEventListener('beforeunload', () => this.flushTabWrites());
+	}
+
+	/** 冲刷 tab 写入队列，合并为一次 GM_getTab + GM_saveTab */
+	private flushTabWrites() {
+		this.tabFlushTimer = undefined;
+		if (this.tabPendingWrites.size === 0) {
+			return;
+		}
+		const entries = Array.from(this.tabPendingWrites.entries());
+		this.tabPendingWrites.clear();
+		GM_getTab((tab = {}) => {
+			for (const [key, pending] of entries) {
+				Reflect.set(tab, key, pending.value);
+				this.set(this.getTabChangeHandleKey(Reflect.get(tab, $const.TAB_UID), key), pending.value);
+			}
+			GM_saveTab(tab);
+			for (const [, pending] of entries) {
+				pending.resolves.forEach((resolve) => resolve());
+			}
+		});
 	}
 
 	/** 获取本地能够触发 tab 监听的key */
@@ -163,18 +189,29 @@ export class GMStoreProvider implements StoreProvider {
 
 	getTab(key: string) {
 		return new Promise((resolve, reject) => {
+			// 优先返回待冲刷队列中的最新值，避免读取落后于延迟写入
+			const pending = this.tabPendingWrites.get(key);
+			if (pending) {
+				resolve(pending.value);
+				return;
+			}
 			GM_getTab((tab = {}) => resolve(Reflect.get(tab, key)));
 		});
 	}
 
 	setTab(key: string, value: any) {
 		return new Promise<void>((resolve, reject) => {
-			GM_getTab((tab = {}) => {
-				Reflect.set(tab, key, value);
-				GM_saveTab(tab);
-				this.set(this.getTabChangeHandleKey(Reflect.get(tab, $const.TAB_UID), key), value);
-				resolve();
-			});
+			// 合并到待冲刷队列，同周期内对同一键的多次写入只持久化最后一次
+			const pending = this.tabPendingWrites.get(key);
+			if (pending) {
+				pending.value = value;
+				pending.resolves.push(resolve);
+			} else {
+				this.tabPendingWrites.set(key, { value, resolves: [resolve] });
+			}
+			if (this.tabFlushTimer === undefined) {
+				this.tabFlushTimer = setTimeout(() => this.flushTabWrites(), 0);
+			}
 		});
 	}
 
