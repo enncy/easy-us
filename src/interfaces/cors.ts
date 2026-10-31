@@ -4,6 +4,20 @@ import { $const } from '../utils/const';
 import { $store } from '../utils/store';
 
 /**
+ * 跨域事件的临时存储记录（状态/参数/返回值合并存储，减少 GM 读写次数）
+ */
+export interface CorsEventRecord {
+	/** 状态, 0 等待交互 ， 1 完成 */
+	state: 0 | 1;
+	/** 事件参数 */
+	arguments: any[];
+	/** 处理端返回值 */
+	return?: any;
+	/** 发起端是否需要返回值（传了 callback），为 false 时处理端处理完直接删除记录 */
+	needReturn: boolean;
+}
+
+/**
  * 跨域脚本事件通讯
  */
 export class CorsEventEmitter {
@@ -17,16 +31,9 @@ export class CorsEventEmitter {
 		return ['_temp_', ...args].join('.');
 	}
 
-	keyOfReturn(id: string) {
-		return this.tempKey('event', id, 'return');
-	}
-
-	keyOfArguments(id: string) {
-		return this.tempKey('event', id, 'arguments');
-	}
-
-	keyOfState(id: string) {
-		return this.tempKey('event', id, 'state');
+	/** 事件记录的存储键（状态/参数/返回值合并为单条记录，减少 GM 调用次数） */
+	keyOfRecord(id: string) {
+		return this.tempKey('event', id);
 	}
 
 	/**
@@ -41,31 +48,36 @@ export class CorsEventEmitter {
 			.then((uid: string) => {
 				const id = $.uuid().replace(/-/g, '');
 				const key = uid + '.' + this.eventKey(name);
+				const recordKey = this.keyOfRecord(id);
 
-				/** 状态, 0 等待交互 ， 1 确定 , 2 取消 ， 后面紧跟着模态框中获取到的值，如果模态框类型是 prompt 则有值，否则为空字符串 */
-				$store.set(this.keyOfState(id), 0);
-				/** 模态框所需参数 */
-				$store.set(this.keyOfArguments(id), args);
+				/** 状态（0 等待交互，1 完成）/参数/返回值合并写入，一次 GM_setValue */
+				$store.set(recordKey, { state: 0, arguments: args, needReturn: !!callback } as CorsEventRecord);
 
 				/**
 				 * 由于部分脚本管理器API实现不同，脚本猫中 setValue 后立即监听变化会监听到上一个 set 0 的事件
 				 * 所以这里等待一段时间后再进行监听，避免监听到上一个 set 0 的事件
 				 */
 				setTimeout(() => {
-					const listenerId =
-						$store.addChangeListener(this.keyOfState(id), () => {
-							// 移除此监听器
-							$store.removeChangeListener(listenerId);
-							// 执行回调
-							callback?.($store.get(this.keyOfReturn(id)));
-							// 移除冗余的本地临时存储变量
-							$store.delete(this.keyOfState(id));
-							$store.delete(this.keyOfReturn(id));
-							$store.delete(this.keyOfArguments(id));
-						}) || 0;
+					// 无回调的纯通知场景无需注册监听，记录由处理端直接清理
+					if (callback) {
+						const listenerId =
+							$store.addChangeListener(recordKey, (curr: CorsEventRecord) => {
+								// 仅响应处理端回写的完成态
+								if (curr?.state !== 1) {
+									return;
+								}
+								// 移除此监听器
+								$store.removeChangeListener(listenerId);
+								// 执行回调（返回值直接从监听负载中读取，省去一次 GM_getValue）
+								callback(curr.return);
+								// 移除冗余的本地临时存储变量
+								$store.delete(recordKey);
+							}) || 0;
+					}
 
 					/** 添加 id 到监听队列 */
-					$store.set(key, ($store.get(key) ? String($store.get(key)).split(',') : []).concat(id).join(','));
+					const queue = $store.get(key);
+					$store.set(key, (queue ? String(queue).split(',') : []).concat(id).join(','));
 				}, 100);
 			})
 			.catch(console.error);
@@ -98,16 +110,23 @@ export class CorsEventEmitter {
 
 									const list = String(curr).split(',');
 									// 处理队列
-									const id = list.pop();
+									const eventId = list.pop();
 
-									if (id) {
-										// 设置返回参数
-										$store.set(this.keyOfReturn(id), await handler($store.get(this.keyOfArguments(id))));
+									if (eventId) {
+										const recordKey = this.keyOfRecord(eventId);
+										/** 合并记录一次性读出（含参数），替代原来的 arguments 单独读取 */
+										const record = $store.get(recordKey) as CorsEventRecord | undefined;
+										const returnValue = await handler(record?.arguments ?? []);
 
 										// 更新队列
 										setTimeout(() => {
-											// 这里改变参数，可以触发另一端的监听
-											$store.set(this.keyOfState(id), 1);
+											if (record?.needReturn) {
+												// 回写完成态（含返回值），触发另一端的监听
+												$store.set(recordKey, { ...record, state: 1, return: returnValue });
+											} else {
+												// 无回调场景：另一端未注册监听，直接清理记录
+												$store.delete(recordKey);
+											}
 											// 完成监听，删除id
 											$store.set(key, list.join(','));
 										}, 100);
@@ -170,7 +189,8 @@ if (typeof GM_listValues !== 'undefined' && self === top) {
 	window.onload = () => {
 		// 删除全部未处理的模态框临时变量，以及监听队列
 		$store.list().forEach((key) => {
-			if (/_temp_.event.[0-9a-z]{32}.(state|return|arguments)/.test(key)) {
+			// 同时匹配新格式（_temp_.event.<id>）与旧格式（_temp_.event.<id>.state|return|arguments）的残留记录
+			if (/_temp_.event.[0-9a-z]{32}/.test(key)) {
 				$store.delete(key);
 			}
 			if (/_top_function_.*/.test(key)) {
