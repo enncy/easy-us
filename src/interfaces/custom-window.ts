@@ -1,17 +1,7 @@
 import { cors, Project, Script, StoreProvider } from '.';
 import { ContainerElement, definedCustomElements, MessageElement, ModalElement } from '../elements';
 import { DropdownElement } from '../elements/dropdown';
-import {
-	$,
-	$ui,
-	$gm,
-	h,
-	enableElementDraggable,
-	$elements,
-	$store,
-	$const,
-	enableElementTouchDraggable
-} from '../utils';
+import { $, $ui, $gm, h, enableElementDraggable, $elements, enableElementTouchDraggable } from '../utils';
 import { $win } from '../utils/start';
 
 const minimizeSvg =
@@ -373,8 +363,8 @@ export class CustomWindow {
 					const script = project.scripts[key];
 
 					if (isCurrentPanel(project.name, script, currentPanelName)) {
-						// 生成脚本面板
-						const panel = $ui.scriptPanel(script, this.inputStoreProvider);
+						// 生成脚本面板（配置读写走 cfg 代理缓存，避免每次重建都触发 GM_getValue）
+						const panel = $ui.scriptPanel(script, $.createPanelStoreAdapter(script, this.inputStoreProvider));
 						script.projectName = project.name;
 						script.panel = panel;
 						script.header = this.container.header;
@@ -418,8 +408,25 @@ export class CustomWindow {
 	}
 
 	async changePanel(currentPanelName: string) {
+		// 更新面板名缓存，供 menu() 等方法复用
+		this.currentPanelNameCache = currentPanelName;
 		const urls = (await this.config.store.getRenderURLs()) || [location.href];
 		await this.rerender(this.defaults.urls(urls), this.defaults.panelName(currentPanelName));
+	}
+
+	/** 当前面板名缓存（避免每个菜单按钮创建都执行一次 getTab），由 changePanel 维护更新 */
+	private currentPanelNameCache?: string;
+	private currentPanelNamePromise?: Promise<string>;
+
+	/** 获取当前面板名（带缓存，仅首次读取存储） */
+	private getCurrentPanelNameCached(): Promise<string> {
+		if (this.currentPanelNamePromise === undefined) {
+			this.currentPanelNamePromise = Promise.resolve(this.config.store.getCurrentPanelName()).then((name) => {
+				this.currentPanelNameCache = name;
+				return name;
+			});
+		}
+		return this.currentPanelNamePromise;
 	}
 
 	/**
@@ -538,7 +545,7 @@ export class CustomWindow {
 		}
 		this.extraMenuBar.append($ui.tooltip(btn));
 
-		const name = await $store.getTab($const.TAB_CURRENT_PANEL_NAME);
+		const name = await this.getCurrentPanelNameCached();
 		if (config.scriptPanelLink) {
 			if (isCurrentPanel(config.scriptPanelLink.projectName, config.scriptPanelLink, name)) {
 				// 排除其他

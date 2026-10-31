@@ -48,9 +48,25 @@ export class ConfigElement<T extends keyof ConfigTagMap = 'input'> extends IElem
 
 	_onload?: (this: ConfigTagMap[T], el: this) => void;
 
+	/** 已注册的存储监听器（元素销毁时移除，防止重建面板导致监听器堆积） */
+	private storeListeners: { id: number | void; fn: (curr: any, pre: any) => void }[] = [];
+
 	constructor(store: StoreProvider) {
 		super();
 		this.store = store;
+	}
+
+	/** 注册存储监听器并记录句柄，供 disconnectedCallback 移除 */
+	private addStoreListener(key: string, fn: (curr: any, pre: any) => void) {
+		const id = this.store.addChangeListener(key, fn);
+		this.storeListeners.push({ id, fn });
+	}
+
+	disconnectedCallback() {
+		for (const { id, fn } of this.storeListeners) {
+			this.store.removeChangeListener(typeof id === 'number' ? id : (fn as EventListener));
+		}
+		this.storeListeners = [];
 	}
 
 	/**
@@ -200,7 +216,7 @@ export class ConfigElement<T extends keyof ConfigTagMap = 'input'> extends IElem
 
 		// 处理跨域
 		if (this.sync) {
-			this.store.addChangeListener(this.key, (curr) => {
+			this.addStoreListener(this.key, (curr) => {
 				this.provider.value = curr;
 			});
 		}
@@ -231,7 +247,7 @@ export class ConfigElement<T extends keyof ConfigTagMap = 'input'> extends IElem
 				if (typeof this.showIf[1] !== 'function') {
 					throw new Error('EUS Config.showIf second element must be a function');
 				}
-				this.store.addChangeListener(this.showIf[0], (curr, pre) => {
+				this.addStoreListener(this.showIf[0], (curr, pre) => {
 					if (this.isConnected) {
 						if (this.showIf && Array.isArray(this.showIf)) {
 							const res = this.showIf[1].call(null, curr, pre, this.store);
@@ -243,8 +259,8 @@ export class ConfigElement<T extends keyof ConfigTagMap = 'input'> extends IElem
 						}
 					}
 				});
-			} else {
-				this.store.addChangeListener(this.showIf, (curr) => {
+				} else {
+				this.addStoreListener(this.showIf, (curr) => {
 					if (this.isConnected) {
 						const res = Boolean(curr);
 						if (res) {
