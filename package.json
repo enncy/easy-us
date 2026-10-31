@@ -10,7 +10,8 @@
 		"assets"
 	],
 	"scripts": {
-		"build": "tsc &&  vite build && npm run build:dts ",
+		"build": "tsc &&  vite build && npm run build:dts && npm run build:test ",
+		"build:test": "node scripts/build-test-script.js",
 		"dev": "vite build -w",
 		"pub": "npm run build && npm version patch && npm publish && git push origin main --tags",
 		"init-commitizen": "commitizen init cz-conventional-changelog --save --save-exact",
