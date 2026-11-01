@@ -49,7 +49,16 @@ export const $ = {
 			}
 		});
 
-		const proxy = new Proxy(script.cfg, {
+		/**
+		 * 捕获原始 cfg 对象（proxy 的 target）。
+		 * 注意：start() 会把 script.cfg 替换为返回的 proxy，之后的代码若通过 script.cfg 写入
+		 * 会经过 proxy 的 set 陷阱再次标脏冲刷，与存储变更回声形成重入循环
+		 * （flush -> $store.set -> 回声触发监听器 -> proxy 写回 -> 再 flush -> ...，
+		 * 跨 frame 广播时互相放大导致页面卡死），因此缓存同步必须直写 rawCfg。
+		 */
+		const rawCfg = script.cfg;
+
+		const proxy = new Proxy(rawCfg, {
 			set(target, propertyKey, value) {
 				const key = $.namespaceKey(script.namespace, propertyKey);
 				if (declaredKeys.has(key)) {
@@ -85,12 +94,13 @@ export const $ = {
 				const storeKey = $.namespaceKey(script.namespace, key);
 				const value = $store.get(storeKey, element.defaultValue);
 				cache[storeKey] = value;
-				Reflect.set(script.cfg, key, value);
+				Reflect.set(rawCfg, key, value);
 
-				// 监听远端（其他 tab）或绕过 proxy 的写入（如设置面板直写 store），同步内存缓存
+				// 监听远端（其他 tab）或绕过 proxy 的写入，同步内存缓存
+				// 必须直写 rawCfg（proxy target），写 proxy 会再次标脏冲刷形成回声重入循环
 				$store.addChangeListener(storeKey, (curr: any) => {
 					cache[storeKey] = curr;
-					Reflect.set(script.cfg, key, curr);
+					Reflect.set(rawCfg, key, curr);
 				});
 			}
 		}
