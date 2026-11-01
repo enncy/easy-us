@@ -169,6 +169,28 @@ const proxy = new Proxy(script.cfg, {
 
 ---
 
+## R8 🔴 缓存同步监听器回声重入循环（严重，iframe 场景卡死浏览器）
+
+**发现**（2026-11-01，用户报告多 iframe/多次加载后渐进卡顿直至卡死）：
+
+**根因**：R1 引入的缓存同步监听器（[common.ts createConfigProxy](../../src/utils/common.ts)）通过 `Reflect.set(script.cfg, key, curr)` 同步缓存，但 `start()` 已将 `script.cfg` 替换为 proxy——监听器调用时拿到的是 proxy，写入走 set 陷阱 → 标脏 → flush → `$store.set` → 管理器回声 → 监听器再次触发，形成**回声重入循环**：
+
+```
+flush → $store.set → (TM/ScriptCat 回声) → 监听器 → proxy 写回 → 标脏 → flush → ...
+```
+
+- Tampermonkey：同值二次写入被抑制，退化为每次配置写 2× 放大
+- ScriptCat（旧版"同值也触发 change"）：无限循环
+- **跨 frame 放大**：frame A 的 flush 回声到 B → B 的监听器回写 → B 的 flush 再广播回 A → 乒乓风暴，iframe 越多越卡直至浏览器卡死
+
+**✅ 已修复**：创建 proxy 前捕获原始 cfg（`rawCfg`，即 proxy target），监听器与初始化循环一律直写 `rawCfg`，不再经过 proxy 陷阱，回声链彻底切断。
+
+**附带修复**：`ui.ts scriptPanel` 的 notes 监听（`onConfigChange('notes')`）原在**每次面板重渲染时重复注册且永不移除**（R4 只覆盖 ConfigElement 的 sync/showIf，遗漏此处），面板切换 N 次累积 N 个存储监听器。已改为每脚本仅注册一次（模块级 WeakSet 去重），回调经 `script.panel` 引用当前面板。
+
+**教训**：凡"存储监听器回调内写存储/cfg proxy"的代码必须审查回声重入；监听器回调只应写内存对象或 DOM。
+
+---
+
 ## 审查清单（建议按此顺序逐项处理）
 
 - [x] R1 配置代理读写缓存 + 写合并（收益最大，一处修复覆盖所有 cfg 访问点）— ✅ 2026-10-31 已实施
@@ -178,6 +200,7 @@ const proxy = new Proxy(script.cfg, {
 - [ ] R5 拖拽位置写入合并（依赖 R1 后可能自然解决）
 - [ ] R6 启动清理逻辑合并（listValues 一次 + 批量删除）
 - [x] R7 ScriptCat 本地变更监听 — 定案：无需修复。ScriptCat 本地事件本身可用（异步回声），早期失败系 10MB 堵塞通道；"set() 同步分发"方案已确认致卡死并回退，禁止再用
+- [x] R8 缓存同步监听器回声重入循环 — ✅ 2026-11-01 已修复（监听器直写 rawCfg 切断回声链；附带修复 notes 监听重渲染累积）
 
 ## 备注
 
