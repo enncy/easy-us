@@ -37,6 +37,9 @@ function getPageZoom(): number {
 /** tooltip 气泡显示位置：top/bottom 为居中，top-left/top-right/bottom-left/bottom-right 为与目标左/右边缘对齐 */
 export type TooltipPosition = 'top' | 'top-left' | 'top-right' | 'bottom' | 'bottom-left' | 'bottom-right';
 
+/** 已绑定 notes 变更监听的脚本（防止 scriptPanel 重渲染时重复注册导致存储监听器累积） */
+const notesListenerBoundScripts = new WeakSet<Script>();
+
 /**
  * 元素创建器
  */
@@ -233,10 +236,18 @@ export const $ui = {
 		};
 
 		// 监听提示内容改变
-		script.onConfigChange('notes', (pre, curr) => {
-			scriptPanel.notesBody.innerHTML = script.cfg.notes || '';
-			updateNotesVisibility(script.cfg.notes);
-		});
+		// 每脚本只注册一次，回调通过 script.panel 引用当前面板（renderBody 每次重渲染会重新赋值），
+		// 否则每次重渲染都新增一个永不移除的存储监听器，面板反复切换后监听器线性累积
+		if (!notesListenerBoundScripts.has(script)) {
+			notesListenerBoundScripts.add(script);
+			script.onConfigChange('notes', () => {
+				const panel = script.panel;
+				if (panel) {
+					panel.notesBody.innerHTML = script.cfg.notes || '';
+					panel.notesContainer.style.display = script.cfg.notes?.trim() ? '' : 'none';
+				}
+			});
+		}
 		// 注入 panel 对象 ， 脚本可修改 panel 对象进行面板的内容自定义
 		script.panel = scriptPanel;
 
