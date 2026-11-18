@@ -85,6 +85,10 @@
 
 	/* ============================== 跨 frame 通信测试设施 ============================== */
 
+	/** history 钩子触发记录（G13 用）：historyEvents=全匹配脚本，targetHistoryEvents=仅匹配目标 URL 的脚本 */
+	const historyEvents = [];
+	const targetHistoryEvents = [];
+
 	const IFRAME_ID = 'eus-test-frame';
 	const KEY_IFRAME_READY = '_eus_test_iframe_ready';
 	const KEY_PING_REQ = '_eus_test_ping_request';
@@ -244,6 +248,78 @@
 			}
 		},
 		{
+			name: 'G14 setTab 大容量写入（1MB，handle token 化验证）',
+			run: async (info) => {
+				assert(self === top, '仅顶层窗口可运行此测试');
+				const isGMEnv = (() => {
+					try {
+						return typeof GM_listValues === 'function';
+					} catch (e) {
+						return false;
+					}
+				})();
+				const K = '_eus_test_tab_large';
+				const K2 = '_eus_test_tab_large_silent';
+				// 防护：tab 无 delete API，失败也要置空大值，避免残留拖垮后续整 tab 序列化
+				try {
+					const data = 'x'.repeat(1024 * 1024);
+					const t0 = performance.now();
+					await $store.setTab(K, data);
+					const setMs = performance.now() - t0;
+					assert((await $store.getTab(K)) === data, 'setTab 1MB 读写不一致');
+					info(`setTab 1MB 写入+冲刷: ${setMs.toFixed(1)}ms ✓`);
+					if (isGMEnv) {
+						// P0 验证：主存储中的 handle 键应为小体积数字令牌，而非值本体
+						const handleKeys = $store.list().filter((k) => k.startsWith('_tab_change_') && k.endsWith(K));
+						assert(handleKeys.length === 1, `应存在 1 个 handle 键，实际: ${handleKeys.length}`);
+						const handleVal = $store.get(handleKeys[0]);
+						assert(typeof handleVal === 'number', `handle 应为数字令牌，实际: ${typeof handleVal}（值本体泄漏进主存储）`);
+						info(`handle 已 token 化（${handleKeys[0]} = ${handleVal}）✓`);
+					} else {
+						info('非 GM 环境，跳过 handle token 化检查');
+					}
+					// P1 验证：notify:false 不产生 handle 键
+					await $store.setTab(K2, data, { notify: false });
+					assert((await $store.getTab(K2)) === data, 'notify:false 写入后 getTab 读不到值');
+					if (isGMEnv) {
+						const silent = $store.list().filter((k) => k.startsWith('_tab_change_') && k.endsWith(K2));
+						assert(silent.length === 0, `notify:false 不应产生 handle 键，实际: ${silent.join(',')}`);
+						info('notify:false 跳过 handle 写入 ✓');
+					}
+				} finally {
+					await $store.setTab(K, null, { notify: false });
+					await $store.setTab(K2, null, { notify: false });
+				}
+			}
+		},
+		{
+			name: 'G15 setTab 高频写入（突发合并 / 顺序冲刷）',
+			run: async (info) => {
+				const K = '_eus_test_tab_freq';
+				try {
+					// 同周期突发：100 次不 await 的 setTab 应合并为一次 GM_getTab + GM_saveTab
+					let t0 = performance.now();
+					for (let i = 0; i < 100; i++) {
+						$store.setTab(K, i);
+					}
+					assert((await $store.getTab(K)) === 99, '突发写入后应为最后一次写入值 99');
+					const burstMs = performance.now() - t0;
+					info(`100 次同周期 setTab（合并冲刷）: ${burstMs.toFixed(1)}ms ✓`);
+					// 跨周期顺序写：每次 await 产生一次独立冲刷，测量单次冲刷成本
+					const N = 20;
+					t0 = performance.now();
+					for (let i = 0; i < N; i++) {
+						await $store.setTab(K, 'seq-' + i);
+					}
+					const seqMs = performance.now() - t0;
+					assert((await $store.getTab(K)) === 'seq-' + (N - 1), '顺序写入后值不正确');
+					info(`${N} 次顺序 setTab（逐次冲刷）: ${seqMs.toFixed(1)}ms（均 ${(seqMs / N).toFixed(1)}ms）✓`);
+				} finally {
+					await $store.setTab(K, null, { notify: false });
+				}
+			}
+		},
+		{
 			name: 'G8 值变更监听（addChangeListener / removeChangeListener）',
 			run: async (info) => {
 				const K = '_eus_test_listen';
@@ -321,6 +397,47 @@
 				assert(String(payload).startsWith('iframe-ping-'), `ping 负载异常: ${payload}`);
 				info(`收到 iframe ping: ${payload}，已返回 pong-from-top ✓`);
 				info('（iframe 端往返结果与 $message 跨域提示见 console / 顶层气泡）');
+			}
+		},
+		{
+			name: 'G13 history 路由钩子（onhistorychange/onhistorychanged）',
+			run: async (info) => {
+				assert(self === top, '仅顶层窗口可运行此测试');
+				historyEvents.length = 0;
+				targetHistoryEvents.length = 0;
+				const originalUrl = location.href;
+				// push：当前已匹配脚本（testScript）应收 onhistorychange('push')；
+				// 新 URL 重新匹配到的脚本应收 onhistorychanged('pushed')，
+				// historyTargetScript 仅匹配目标 URL，用它精确验证"用新 URL 重新匹配"的语义
+				history.pushState({}, '', location.pathname + '?eus-history-target=1');
+				await sleep(100);
+				assert(
+					historyEvents.some(([k, t]) => k === 'change' && t === 'push'),
+					'onhistorychange("push") 未触发'
+				);
+				assert(
+					targetHistoryEvents.some(([k, t]) => k === 'changed' && t === 'pushed'),
+					'onhistorychanged("pushed") 未在新匹配到的 historyTargetScript 上触发'
+				);
+				info('pushState → onhistorychange("push") + onhistorychanged("pushed") ✓');
+				// replace：恢复原 URL。testScript 重新匹配，应收 onhistorychange('replace') + onhistorychanged('replaced')；
+				// historyTargetScript 不再匹配新 URL，不应再收到 onhistorychanged
+				history.replaceState({}, '', originalUrl);
+				await sleep(100);
+				assert(
+					historyEvents.some(([k, t]) => k === 'change' && t === 'replace'),
+					'onhistorychange("replace") 未触发'
+				);
+				assert(
+					historyEvents.some(([k, t]) => k === 'changed' && t === 'replaced'),
+					'onhistorychanged("replaced") 未在重新匹配的 testScript 上触发'
+				);
+				assert(
+					!targetHistoryEvents.some(([k, t]) => t === 'replaced'),
+					'historyTargetScript 已不匹配原 URL，不应收到 onhistorychanged("replaced")'
+				);
+				info('replaceState → onhistorychange("replace") + onhistorychanged("replaced") ✓');
+				info(`触发记录: 全匹配脚本 ${JSON.stringify(historyEvents)} / 目标脚本 ${JSON.stringify(targetHistoryEvents)}`);
 			}
 		},
 		{
@@ -488,6 +605,26 @@
 		},
 		onrender({ panel }) {
 			renderTestUI(panel.body);
+		},
+		onhistorychange: (type) => {
+			historyEvents.push(['change', type]);
+		},
+		onhistorychanged: (type) => {
+			historyEvents.push(['changed', type]);
+		}
+	});
+
+	/**
+	 * G13 专用：仅匹配带 ?eus-history-target=1 的 URL，
+	 * 初始页面不匹配，用于验证 onhistorychanged 会用新 URL 重新匹配脚本并触发
+	 */
+	const historyTargetScript = new Script({
+		name: 'history目标脚本',
+		namespace: 'eus.store.test.history',
+		matches: [['history测试页', /[?&]eus-history-target=1/]],
+		hideInPanel: true,
+		onhistorychanged: (type) => {
+			targetHistoryEvents.push(['changed', type]);
 		}
 	});
 
@@ -495,7 +632,7 @@
 		projects: [
 			Project.create({
 				name: 'EUS测试',
-				scripts: { store: testScript }
+				scripts: { store: testScript, historyTarget: historyTargetScript }
 			})
 		],
 		renderConfig: {

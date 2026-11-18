@@ -38,13 +38,16 @@ export interface StoreProvider {
 	 * 设置当前标签页的存储数据
 	 * @param key	键
 	 * @param value	值
+	 * @param opts	选项：notify 为 false 时跳过跨 frame 变更通知（不触发 addTabChangeListener），适用于纯按需读取的大体积数据
 	 */
-	setTab(key: string, value: any): Promise<any>;
+	setTab(key: string, value: any, opts?: { notify?: boolean }): Promise<any>;
 	addChangeListener(key: string, listener: (curr: any, pre: any, remote?: boolean) => void): number | void;
 	removeChangeListener(listener: number | void | EventListener): void;
 	/**
 	 * 原理：在使用 OCS.start 后，每个页面会自动分配一个 uid，存储监听器的Key到油猴的本地存储中，通过改变这个的值，可以触发监听
 	 * 脚本猫和油猴实现有区别，脚本猫相同的值设置后同样会触发 change，油猴不会，截止1.1.2 版本
+	 *
+	 * 注意：自 1.1.3 起 handle 键只存储通知令牌（不存值本体），listener 收到的 curr 为回调时经 getTab 读取的最新值，pre 恒为 undefined
 	 */
 	addTabChangeListener(key: string, listener: (curr: any, pre: any) => void): void | Promise<number>;
 	removeTabChangeListener(key: string, listener: number | EventListener): void;
@@ -88,7 +91,7 @@ export class MemoryStoreProvider implements StoreProvider {
 		return Reflect.get(MemoryStoreProvider._source.tab, key);
 	}
 
-	async setTab(key: string, value: any) {
+	async setTab(key: string, value: any, _opts?: { notify?: boolean }) {
 		Reflect.set(MemoryStoreProvider._source.tab, key, value);
 		MemoryStoreProvider.tabListeners.get(key)?.forEach((lis) => lis(value, this.getTab(key)));
 	}
@@ -130,8 +133,10 @@ export class MemoryStoreProvider implements StoreProvider {
  */
 export class GMStoreProvider implements StoreProvider {
 	/** 待冲刷的 tab 写入队列：同一周期内多次 setTab 合并为一次 GM_getTab + GM_saveTab */
-	private tabPendingWrites = new Map<string, { value: any; resolves: (() => void)[] }>();
+	private tabPendingWrites = new Map<string, { value: any; notify: boolean; resolves: (() => void)[] }>();
 	private tabFlushTimer: any = undefined;
+	/** 变更通知令牌：单调递增，避免油猴对相同值不触发 change 的问题 */
+	private tabChangeToken: number = Date.now();
 
 	constructor() {
 		// 当页面首次加载时删除之前的监听数据
@@ -146,6 +151,12 @@ export class GMStoreProvider implements StoreProvider {
 		window.addEventListener('beforeunload', () => this.flushTabWrites());
 	}
 
+	/** 生成单调递增的通知令牌 */
+	private nextTabChangeToken() {
+		this.tabChangeToken = Math.max(this.tabChangeToken + 1, Date.now());
+		return this.tabChangeToken;
+	}
+
 	/** 冲刷 tab 写入队列，合并为一次 GM_getTab + GM_saveTab */
 	private flushTabWrites() {
 		this.tabFlushTimer = undefined;
@@ -157,9 +168,19 @@ export class GMStoreProvider implements StoreProvider {
 		GM_getTab((tab = {}) => {
 			for (const [key, pending] of entries) {
 				Reflect.set(tab, key, pending.value);
-				this.set(this.getTabChangeHandleKey(Reflect.get(tab, $const.TAB_UID), key), pending.value);
 			}
+			// 先持久化 tab 再发通知：handle 只是令牌，监听器收到通知后会经 getTab 回读，
+			// 若先发通知，同步派发的 change 事件会读到落盘前的旧值
 			GM_saveTab(tab);
+			for (const [key, pending] of entries) {
+				if (pending.notify) {
+					// handle 只写轻量令牌作为变更信号，值本体不进主存储，监听器收到通知后经 getTab 按需取值
+					this.set(
+						this.getTabChangeHandleKey(Reflect.get(tab, $const.TAB_UID), key),
+						this.nextTabChangeToken()
+					);
+				}
+			}
 			for (const [, pending] of entries) {
 				pending.resolves.forEach((resolve) => resolve());
 			}
@@ -199,15 +220,18 @@ export class GMStoreProvider implements StoreProvider {
 		});
 	}
 
-	setTab(key: string, value: any) {
+	setTab(key: string, value: any, opts?: { notify?: boolean }) {
 		return new Promise<void>((resolve, reject) => {
 			// 合并到待冲刷队列，同周期内对同一键的多次写入只持久化最后一次
+			const notify = opts?.notify !== false;
 			const pending = this.tabPendingWrites.get(key);
 			if (pending) {
 				pending.value = value;
+				// 同周期内任意一次写入要求通知则通知，避免后写的 notify:false 吞掉前写的通知
+				pending.notify = pending.notify || notify;
 				pending.resolves.push(resolve);
 			} else {
-				this.tabPendingWrites.set(key, { value, resolves: [resolve] });
+				this.tabPendingWrites.set(key, { value, notify, resolves: [resolve] });
 			}
 			if (this.tabFlushTimer === undefined) {
 				this.tabFlushTimer = setTimeout(() => this.flushTabWrites(), 0);
@@ -230,8 +254,9 @@ export class GMStoreProvider implements StoreProvider {
 
 	async addTabChangeListener(key: string, listener: (curr: any, pre: any) => void) {
 		const uid: string = (await this.getTab($const.TAB_UID)) as string;
-		return GM_addValueChangeListener(this.getTabChangeHandleKey(uid, key), (_, pre, curr) => {
-			listener(curr, pre);
+		return GM_addValueChangeListener(this.getTabChangeHandleKey(uid, key), () => {
+			// handle 值仅为通知令牌，数据经 getTab 按需读取，pre 不再提供
+			this.getTab(key).then((curr) => listener(curr, undefined));
 		});
 	}
 
