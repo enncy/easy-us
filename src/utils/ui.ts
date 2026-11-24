@@ -41,6 +41,12 @@ export type TooltipPosition = 'top' | 'top-left' | 'top-right' | 'bottom' | 'bot
 const notesListenerBoundScripts = new WeakSet<Script>();
 
 /**
+ * 当前可见 tooltip 的强制隐藏函数（由 tooltip 内部 show 注册、hide 注销）。
+ * 供 $ui.hideTooltip 在无法触发目标元素 mouseleave 的场景下强制关闭气泡。
+ */
+let activeTooltipHide: (() => void) | undefined;
+
+/**
  * 元素创建器
  */
 export const $ui = {
@@ -165,6 +171,8 @@ export const $ui = {
 			void el.offsetWidth;
 			el.classList.add('show');
 			bindWhileVisible();
+			// 注册强制隐藏入口，供 $ui.hideTooltip 使用
+			activeTooltipHide = () => hide();
 		};
 
 		function hide(owner?: HTMLElement) {
@@ -180,6 +188,7 @@ export const $ui = {
 			el.__owner = undefined;
 			clearTimeout(autoHideTimer);
 			unbindWhileVisible();
+			activeTooltipHide = undefined;
 		}
 
 		// 桌面端：悬浮显示（100ms 防抖），移出隐藏
@@ -211,6 +220,24 @@ export const $ui = {
 		});
 
 		return target;
+	},
+	/**
+	 * 强制隐藏当前显示的提示气泡（无论归属哪个元素），并解绑其临时监听器。
+	 * 用于目标元素被隐藏/移出文档、无法触发 mouseleave 导致气泡残留显示的场景。
+	 * （禁止直接操作 tooltipContainer 的 display 样式，内联样式会永久覆盖 .show 类的显隐控制。）
+	 */
+	hideTooltip() {
+		const el = $elements.tooltipContainer as (HTMLDivElement & { __owner?: HTMLElement }) | undefined;
+		if (!el) {
+			return;
+		}
+		if (activeTooltipHide) {
+			activeTooltipHide();
+		} else {
+			// 兜底：无注册的清理函数（如气泡由旧版本逻辑显示）时直接移除 show 类
+			el.classList.remove('show');
+			el.__owner = undefined;
+		}
 	},
 	// 创建脚本面板
 	scriptPanel(script: Script, store: StoreProvider, opts?: { onload?: (el: ConfigElement) => void }) {
