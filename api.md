@@ -238,6 +238,10 @@ Project.create({ name, domains, scripts });  // 工厂方法
 
 构造时会自动为每个脚本设置 `projectName`。
 
+| 方法 | 说明 |
+|------|------|
+| `domainMatches(url)` | 判断链接是否命中 `domains` 限定（未定义/空数组则不限制，返回 `true`；否则 url 的 origin 包含任一域名即匹配） |
+
 ---
 
 ### 3.4 Config 配置项

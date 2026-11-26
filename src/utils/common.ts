@@ -193,7 +193,7 @@ export const $ = {
 					if (
 						project.domains === undefined ||
 						project.domains.length === 0 ||
-						project.domains.some((d) => urls.some((url) => new URL(url).origin.includes(d)))
+						urls.some((url) => project.domainMatches(url))
 					) {
 						// 被排除的网页
 						if (script_excludes_urls.some((u) => urls.some((url) => RegExp(u).test(url)))) {
