@@ -33,9 +33,36 @@ export class ConfigElement<T extends keyof ConfigTagMap = 'input'> extends IElem
 	/** tag 为 select 时的选项 */
 	options?: string[][] | { label: string; value: string; title?: string }[];
 	/**
-	 * 控制元素是否可见，提供从 store 中的值来决定
+	 * 控制元素是否可见。支持三种形式：
+	 *
+	 * - **`string`（存储键）**：该键对应的值为真（truthy）时显示，键值变更时自动联动显隐。
+	 * - **`[string, (curr, pre, store) => boolean]`（存储键 + 谓词）**：用谓词对键值做自定义判断
+	 *   （例如仅在 `val === 'custom'` 时显示），键值变更时自动重新求值并联动显隐。
+	 *   元组第一个元素是**订阅声明**：框架据此注册变更监听，没有它则无法知道何时需要重新求值。
+	 *   初始渲染时以 `(val, val, store)` 调用谓词（此时无历史值，`pre` 与 `curr` 相同）。
+	 * - **`(store) => boolean`（纯函数）**：直接返回显隐结果。因没有可订阅的存储键
+	 *   （{@link StoreProvider.addChangeListener StoreProvider} 仅支持按 key 注册监听），
+	 *   **仅在面板渲染时求值一次，之后不会自动联动**；需要联动时请改用前两种形式。
+	 *
+	 * ⚠️ 注意：`string` 与元组首元素均为**完整存储键**（带命名空间前缀，格式为 `namespace.配置键`），
+	 * 而不是 configs 中的裸属性名；脚本无 namespace 时直接写配置键即可。
+	 *
+	 * @example
+	 * ```ts
+	 * // 1. 真值联动：my.script.advancedSettings 为真时显示
+	 * showIf: 'my.script.advancedSettings',
+	 *
+	 * // 2. 谓词联动：my.script.mode 选中 'custom' 时才显示
+	 * showIf: ['my.script.mode', (val) => val === 'custom'],
+	 *
+	 * // 3. 纯函数：仅在面板渲染时求值一次，不随存储变更联动
+	 * showIf: (store) => Boolean(store.get('my.script.mode', '')),
+	 * ```
 	 */
-	showIf?: string | [string, { (curr: any, pre: any, store: StoreProvider): boolean }];
+	showIf?:
+		| string
+		| [string, { (curr: any, pre: any, store: StoreProvider): boolean }]
+		| { (store: StoreProvider): boolean };
 	/** 启用 for 属性 */
 	enableForAttribute?: boolean;
 	elementClassName?: string;
@@ -226,50 +253,47 @@ export class ConfigElement<T extends keyof ConfigTagMap = 'input'> extends IElem
 
 		// 判断是否可见
 		if (this.showIf) {
-			let show_if = false;
-			if (Array.isArray(this.showIf)) {
-				if (typeof this.showIf[0] !== 'string') {
-					throw new Error('EUS Config.showIf first element must be a string');
-				}
-				const val = this.store.get(this.showIf[0], false) || false;
-				const res = this.showIf[1].call(null, val, val, this.store);
-				show_if = Boolean(res);
-			} else {
-				show_if = this.store.get(this.showIf, false) || false;
-			}
-			if (show_if) {
-				this.style.display = '';
-			} else {
-				this.style.display = 'none';
-			}
+			/** 应用显隐状态 */
+			const setVisible = (show: boolean) => {
+				this.style.display = show ? '' : 'none';
+			};
 
-			if (Array.isArray(this.showIf)) {
-				if (typeof this.showIf[1] !== 'function') {
-					throw new Error('EUS Config.showIf second element must be a function');
+			if (typeof this.showIf === 'function') {
+				// 函数形式 (store) => boolean：无关联配置键，无法订阅变更，仅在渲染时求值一次
+				setVisible(Boolean(this.showIf.call(null, this.store)));
+			} else {
+				let show_if = false;
+				if (Array.isArray(this.showIf)) {
+					if (typeof this.showIf[0] !== 'string') {
+						throw new Error('EUS Config.showIf first element must be a string');
+					}
+					const val = this.store.get(this.showIf[0], false) || false;
+					const res = this.showIf[1].call(null, val, val, this.store);
+					show_if = Boolean(res);
+				} else {
+					show_if = this.store.get(this.showIf, false) || false;
 				}
-				this.addStoreListener(this.showIf[0], (curr, pre) => {
-					if (this.isConnected) {
-						if (this.showIf && Array.isArray(this.showIf)) {
-							const res = this.showIf[1].call(null, curr, pre, this.store);
-							if (res) {
-								this.style.display = '';
-							} else {
-								this.style.display = 'none';
+				setVisible(Boolean(show_if));
+
+				if (Array.isArray(this.showIf)) {
+					if (typeof this.showIf[1] !== 'function') {
+						throw new Error('EUS Config.showIf second element must be a function');
+					}
+					this.addStoreListener(this.showIf[0], (curr, pre) => {
+						if (this.isConnected) {
+							if (this.showIf && Array.isArray(this.showIf)) {
+								const res = this.showIf[1].call(null, curr, pre, this.store);
+								setVisible(Boolean(res));
 							}
 						}
-					}
-				});
+					});
 				} else {
-				this.addStoreListener(this.showIf, (curr) => {
-					if (this.isConnected) {
-						const res = Boolean(curr);
-						if (res) {
-							this.style.display = '';
-						} else {
-							this.style.display = 'none';
+					this.addStoreListener(this.showIf, (curr) => {
+						if (this.isConnected) {
+							setVisible(Boolean(curr));
 						}
-					}
-				});
+					});
+				}
 			}
 		}
 

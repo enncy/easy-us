@@ -263,7 +263,7 @@ interface Config<T extends keyof ConfigTagMap = 'input', V = any>
 | `options?` | `string[][] \| {label,value,title?}[]` | select 选项 |
 | `sync?` | `boolean` | 本地修改后同步回元素 |
 | `separator?` | `string` | 在上方插入分隔符 |
-| `showIf?` | `string \| [string, (curr,pre,store)=>boolean]` | 条件显隐 |
+| `showIf?` | `string \| [string, (curr,pre,store)=>boolean] \| ((store)=>boolean)` | 条件显隐；`string`/元组形式关联配置键并自动联动，函数形式仅在面板渲染时求值一次（不自动联动） |
 | `prefixSlot?` | `string \| HTMLElement \| ((this: Script, cfg) => string \| HTMLElement)` | 前置插槽，插入到输入元素之前；函数形式在渲染时懒调用，`this` 绑定所属 `Script` 实例（可用 `this.cfg` / `this.methods` 等），参数为 `cfg` |
 | `suffixSlot?` | 同上 | 后置插槽，插入到输入元素之后 |
 | `onload?` | `(this, el) => void` | 元素加载回调 |
