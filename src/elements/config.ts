@@ -5,11 +5,40 @@ import { CustomElementStyleAttrs, h } from '../utils/dom';
 import { ConfigTagMap } from './configs/interface';
 import { IElement } from './interface';
 
+/** `config-mount` 事件的 detail */
+export interface ConfigMountEventDetail {
+	element: ConfigElement<any>;
+	key: string;
+	value: any;
+}
+
+/** `config-unmount` 事件的 detail */
+export interface ConfigUnmountEventDetail {
+	element: ConfigElement<any>;
+	key: string;
+}
+
+/** {@link ConfigElement} 的事件映射，为 addEventListener / removeEventListener 提供类型提示 */
+export interface ConfigElementEventMap {
+	'config-mount': CustomEvent<ConfigMountEventDetail>;
+	'config-unmount': CustomEvent<ConfigUnmountEventDetail>;
+}
+
+declare global {
+	/** config-mount / config-unmount 为冒泡事件，允许在任意祖先元素上委托监听并获得类型提示 */
+	interface HTMLElementEventMap {
+		'config-mount': CustomEvent<ConfigMountEventDetail>;
+		'config-unmount': CustomEvent<ConfigUnmountEventDetail>;
+	}
+}
+
 /**
  * 配置表单元素
  *
  * 可以根据 {@link Script.configs} 在面板中生成设置表单，并对数据进行双向绑定。
  *
+ * 挂载/卸载时会派发 `config-mount` / `config-unmount` 事件（bubbles + composed），
+ * 可在祖先元素上委托监听。注意：元素每次重新插入 DOM 都会触发，非一次性。
  */
 export class ConfigElement<T extends keyof ConfigTagMap = 'input'> extends IElement {
 	/**  存储器 */
@@ -94,6 +123,14 @@ export class ConfigElement<T extends keyof ConfigTagMap = 'input'> extends IElem
 			this.store.removeChangeListener(typeof id === 'number' ? id : (fn as EventListener));
 		}
 		this.storeListeners = [];
+
+		this.dispatchEvent(
+			new CustomEvent<ConfigUnmountEventDetail>('config-unmount', {
+				bubbles: true,
+				composed: true,
+				detail: { element: this, key: this.key }
+			})
+		);
 	}
 
 	/**
@@ -117,7 +154,6 @@ export class ConfigElement<T extends keyof ConfigTagMap = 'input'> extends IElem
 			this.provider.value = this.defaultValue;
 		}
 	}
-
 
 	connectedCallback() {
 		switch (this.tag) {
@@ -313,5 +349,14 @@ export class ConfigElement<T extends keyof ConfigTagMap = 'input'> extends IElem
 		 * 可用于高度定制化组件
 		 */
 		this._onload?.call(this.provider as any, this);
+
+		// 所有结构（provider / label / 插槽）构建完成后派发挂载事件，外部可监听并客制化操作
+		this.dispatchEvent(
+			new CustomEvent<ConfigMountEventDetail>('config-mount', {
+				bubbles: true,
+				composed: true,
+				detail: { element: this, key: this.key, value: this.value }
+			})
+		);
 	}
 }

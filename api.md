@@ -577,6 +577,22 @@ $message.error('错误');
 
 通过 `h('config-element', {...})` 或 `h(ConfigElement, {...})` 创建。元素在 `connectedCallback` 中构建内部结构，**属性需在挂载前设置**。
 
+`ConfigElement` 挂载/卸载时派发 DOM 事件（`bubbles + composed`，可在面板容器上委托监听）：
+
+| 事件 | detail | 说明 |
+|------|--------|------|
+| `config-mount` | `{ element, key, value }` | 内部结构构建完成后触发；元素每次重新插入 DOM 都会触发，一次性监听请用 `{ once: true }` |
+| `config-unmount` | `{ element, key }` | 从 DOM 移除时触发 |
+
+```ts
+scriptPanel.addEventListener('config-mount', (e) => {
+	const el = e.detail.element; // 已注册进 HTMLElementEventMap，事件对象自带类型，无需断言
+	el.reset();
+});
+```
+
+> 两个事件已通过 `HTMLElementEventMap` 全局增强注册类型，`addEventListener` 在任意元素上监听均有类型提示（事件映射 `ConfigElementEventMap` 亦可单独导入）。
+
 `definedCustomElements` 数组在 `start` 时由 `$.loadCustomElements` 自动注册。
 
 全局元素引用 `$elements`（[src/utils/elements.ts](src/utils/elements.ts)）：
