@@ -326,8 +326,9 @@ export const $ui = {
 		onload?: (el: ConfigElement) => void,
 		script?: Script
 	) {
-		/** 解析插槽内容，支持函数懒加载（this 绑定 script，参数传 cfg） */
-		const resolveSlot = (slot: any) => (typeof slot === 'function' ? slot.call(script, script?.cfg) : slot);
+		/** 解析插槽内容，支持函数懒加载（this 绑定 script，参数传 cfg 和所属的 ConfigElement） */
+		const resolveSlot = (slot: any, element: ConfigElement<any>) =>
+			typeof slot === 'function' ? slot.call(script, script?.cfg, element) : slot;
 		const elements: { [K in keyof T]: ConfigElement<T[K]['tag']> } = Object.create({});
 		for (const key in configs) {
 			if (Object.prototype.hasOwnProperty.call(configs, key)) {
@@ -348,10 +349,11 @@ export const $ui = {
 						elementClassName: config.elementClassName,
 						labelClassName: config.labelClassName,
 						providerClassName: config.providerClassName,
-						enableForAttribute: config.enableForAttribute,
-						prefixSlot: resolveSlot(config.prefixSlot),
-						suffixSlot: resolveSlot(config.suffixSlot)
+						enableForAttribute: config.enableForAttribute
 					});
+					// 元素创建后再解析插槽，懒加载函数可拿到所属 ConfigElement 做客制化操作
+					element.prefixSlotElement = resolveSlot(config.prefixSlot, element);
+					element.suffixSlotElement = resolveSlot(config.suffixSlot, element);
 					element.store = store;
 					element.label.textContent = config.label;
 					elements[key] = element;

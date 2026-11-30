@@ -68,10 +68,10 @@ export class ConfigElement<T extends keyof ConfigTagMap = 'input'> extends IElem
 	elementClassName?: string;
 	labelClassName?: string;
 	providerClassName?: string;
-	/** 前置插槽，插入到输入元素之前，支持字符串（HTML）或元素 */
-	prefixSlot?: string | HTMLElement;
-	/** 后置插槽，插入到输入元素之后，支持字符串（HTML）或元素 */
-	suffixSlot?: string | HTMLElement;
+	/** 前置插槽元素，插入到输入元素之前，支持字符串（HTML）或元素 */
+	prefixSlotElement?: string | HTMLElement;
+	/** 后置插槽元素，插入到输入元素之后，支持字符串（HTML）或元素 */
+	suffixSlotElement?: string | HTMLElement;
 
 	_onload?: (this: ConfigTagMap[T], el: this) => void;
 
@@ -107,6 +107,7 @@ export class ConfigElement<T extends keyof ConfigTagMap = 'input'> extends IElem
 		this.provider.value = value;
 		this.store.set(this.key, value);
 	}
+
 
 	connectedCallback() {
 		switch (this.tag) {
@@ -213,16 +214,16 @@ export class ConfigElement<T extends keyof ConfigTagMap = 'input'> extends IElem
 		}
 
 		// 存在前后插槽时，用容器包裹 插槽 + 输入元素
-		if (this.prefixSlot !== undefined || this.suffixSlot !== undefined) {
+		if (this.prefixSlotElement !== undefined || this.suffixSlotElement !== undefined) {
 			const toNode = (slot: string | HTMLElement, className: string): HTMLElement =>
 				typeof slot === 'string' ? h('span', { className, innerHTML: slot }) : slot;
 			const children: HTMLElement[] = [];
-			if (this.prefixSlot !== undefined) {
-				children.push(toNode(this.prefixSlot, 'config-prefix'));
+			if (this.prefixSlotElement !== undefined) {
+				children.push(toNode(this.prefixSlotElement, 'config-prefix'));
 			}
 			children.push(this.provider);
-			if (this.suffixSlot !== undefined) {
-				children.push(toNode(this.suffixSlot, 'config-suffix'));
+			if (this.suffixSlotElement !== undefined) {
+				children.push(toNode(this.suffixSlotElement, 'config-suffix'));
 			}
 			this.wrapper.replaceChildren(h('div', { className: 'config-provider-container' }, children));
 		} else {
