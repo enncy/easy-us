@@ -567,7 +567,7 @@ $message.error('错误');
 
 | 元素标签 | 类 | 说明 |
 |----------|-----|------|
-| `config-element` | `ConfigElement` | 配置表单元素，根据 Config 生成表单 |
+| `config-element` | `ConfigElement` | 配置表单元素，根据 Config 生成表单；`reset()` 可将值重置为默认值并同步更新输入元素显示 |
 | `container-element` | `ContainerElement` | 面板主体（header/body/footer） |
 | `header-element` | `HeaderElement` | 头部 |
 | `script-panel-element` | `ScriptPanelElement` | 脚本面板（separator/notes/configs/body） |

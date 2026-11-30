@@ -108,6 +108,16 @@ export class ConfigElement<T extends keyof ConfigTagMap = 'input'> extends IElem
 		this.store.set(this.key, value);
 	}
 
+	/** 重置为默认值，并同步更新输入元素中的值显示 */
+	reset() {
+		this.store.set(this.key, this.defaultValue);
+		if (['checkbox', 'radio'].some((t) => t === this.attrs?.type)) {
+			(this.provider as HTMLInputElement).checked = this.defaultValue;
+		} else {
+			this.provider.value = this.defaultValue;
+		}
+	}
+
 
 	connectedCallback() {
 		switch (this.tag) {
