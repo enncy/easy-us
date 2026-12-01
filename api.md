@@ -467,9 +467,9 @@ h(ConfigElement, { tag: 'input' })
 - 其它属性通过 `Reflect.set` 赋值。
 - 子元素数组中可传入自定义元素构造函数，自动转换标签名。
 
-#### `$el<T>(selector, root?)` / `$$el<T>(selector, root?)`
+#### `$qs<E>(selector)` / `$qs<E>(root, selector)` / `$qsa<E>(...)`（同两种形式）
 
-querySelector / querySelectorAll 的类型增强版。
+querySelector / querySelectorAll 的类型增强版。泛型默认 `HTMLElement`，返回类型严格对齐原生 API（`$qs` 返回 `E | null`，`$qsa` 返回 `E[]`）。需要指定父元素时通过重载以第一个参数传入：`$qs(container, '.item')`，`root` 支持任意 `ParentNode`（Document / Element / ShadowRoot）。
 
 #### `enableElementDraggable(header, target, ondrag?)` / `enableElementTouchDraggable(...)`
 
@@ -774,7 +774,7 @@ src/
 └── utils/
     ├── start.ts              # start() 启动函数
     ├── ui.ts                 # $ui 工具集
-    ├── dom.ts                # h() / $el / 拖动
+    ├── dom.ts                # h() / $qs / 拖动
     ├── common.ts             # $ 通用工具
     ├── store.ts              # $store 全局实例
     ├── tampermonkey.ts        # $gm 油猴工具

@@ -177,18 +177,31 @@ export function h<K extends AllElementTagKeys | CustomElementConstructor>(
 }
 
 /**
- * 选择元素，效果等同于 document.querySelector(selector)
+ * 选择元素，效果等同于 document.querySelector(selector)。
+ * 泛型默认 HTMLElement，无需再手写 <HTMLElement>；需要更具体的元素类型时按需指定：$qs<HTMLVideoElement>('video')
+ * 需要指定父元素时，父元素作为第一个参数传入：$qs(container, 'video')
  */
-export function $el<T extends HTMLElement>(selector: string, root: HTMLElement | Document = window.document) {
-	const el = root.querySelector(selector);
-	return el === null ? undefined : (el as (T & { [x: string]: any }) | undefined);
+export function $qs<E extends HTMLElement = HTMLElement>(selector: string): E | null;
+export function $qs<E extends HTMLElement = HTMLElement>(root: ParentNode, selector: string): E | null;
+export function $qs<E extends HTMLElement = HTMLElement>(selectorOrRoot: string | ParentNode, selector?: string): E | null {
+	if (typeof selectorOrRoot === 'string') {
+		return document.querySelector<E>(selectorOrRoot);
+	}
+	return selectorOrRoot.querySelector<E>(selector as string);
 }
 
 /**
- * 选择元素列表，效果等同于 document.querySelectorAll(selector)
+ * 选择元素列表，效果等同于 Array.from(document.querySelectorAll(selector))。
+ * 泛型默认 HTMLElement。
+ * 需要指定父元素时，父元素作为第一个参数传入：$qsa(container, '.item')
  */
-export function $$el<T extends HTMLElement>(selector: string, root: HTMLElement | Document = window.document) {
-	return Array.from(root.querySelectorAll(selector) as unknown as (T & { [x: string]: any })[]);
+export function $qsa<E extends HTMLElement = HTMLElement>(selector: string): E[];
+export function $qsa<E extends HTMLElement = HTMLElement>(root: ParentNode, selector: string): E[];
+export function $qsa<E extends HTMLElement = HTMLElement>(selectorOrRoot: string | ParentNode, selector?: string): E[] {
+	if (typeof selectorOrRoot === 'string') {
+		return Array.from(document.querySelectorAll<E>(selectorOrRoot));
+	}
+	return Array.from(selectorOrRoot.querySelectorAll<E>(selector as string));
 }
 
 /**

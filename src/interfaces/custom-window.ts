@@ -1,7 +1,7 @@
 import { cors, Project, Script, StoreProvider } from '.';
 import { ContainerElement, definedCustomElements, MessageElement, ModalElement } from '../elements';
 import { DropdownElement } from '../elements/dropdown';
-import { $, $ui, $gm, h, enableElementDraggable, $elements, enableElementTouchDraggable } from '../utils';
+import { $, $ui, $gm, h, enableElementDraggable, $elements, enableElementTouchDraggable, $qsa } from '../utils';
 import { $win } from '../utils/start';
 
 const minimizeSvg =
@@ -505,8 +505,8 @@ export class CustomWindow {
 		let top = 12;
 		/** 气泡之间的间隙（px） */
 		const gap = 8;
-		const messages = this.messageContainer.querySelectorAll<HTMLElement>('message-element.message-viewport-top');
-		for (const el of Array.from(messages)) {
+		const messages = $qsa(this.messageContainer, 'message-element.message-viewport-top');
+		for (const el of messages) {
 			el.style.top = top + 'px';
 			top += el.offsetHeight + gap;
 		}
@@ -549,7 +549,7 @@ export class CustomWindow {
 		if (config.scriptPanelLink) {
 			if (isCurrentPanel(config.scriptPanelLink.projectName, config.scriptPanelLink, name)) {
 				// 排除其他
-				this.extraMenuBar.querySelectorAll('.script-panel-link').forEach((el) => el.classList.remove('active'));
+				$qsa(this.extraMenuBar, '.script-panel-link').forEach((el) => el.classList.remove('active'));
 
 				btn.classList.add('active');
 			}

@@ -4,6 +4,7 @@ import { Project } from '../interfaces/project';
 import { Script } from '../interfaces/script';
 import { StoreProvider } from '../interfaces/store.provider';
 import { $store } from './store';
+import { $qs } from './dom';
 
 /**
  * 公共的工具库
@@ -330,7 +331,7 @@ export const $ = {
 		opts?: { timeout_seconds?: number; check_period_ms?: number }
 	) {
 		return this.waitFor(() => {
-			return typeof selector === 'function' ? selector() : document.querySelector<HTMLElement>(selector);
+			return typeof selector === 'function' ? selector() : $qs(selector);
 		}, opts);
 	},
 

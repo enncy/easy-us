@@ -94,7 +94,7 @@ start({
 | `$message` | 消息提示（`info` / `success` / `warn` / `error`） |
 | `$menu(label, config)` | 注册菜单栏按钮 |
 | `$ui` | UI 工具集（tooltip、configs、notes、copy、button 等） |
-| `h()` / `$el` / `$$el` | 类型增强的 DOM 创建与查询 |
+| `h()` / `$qs` / `$qsa` | 类型增强的 DOM 创建与查询 |
 | `$` | 通用工具（uuid、sleep、waitForElement、createConfigProxy 等） |
 | `$gm` | 油猴工具（notification、getTab、getMetadataFromScriptHead 等） |
 | `$store` | 全局存储实例 |

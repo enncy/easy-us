@@ -4,7 +4,7 @@ import { CustomWindow } from '../interfaces/custom-window';
 import { Project } from '../interfaces/project';
 import { $ } from './common';
 import { $const } from './const';
-import { h } from './dom';
+import { h, $qs, $qsa } from './dom';
 import { $elements } from './elements';
 import { $store } from './store';
 import debounce from 'lodash/debounce';
@@ -303,6 +303,6 @@ async function mount(startConfig: StartConfig) {
 }
 
 function updateMenusState(win: CustomWindow, name: string) {
-	win.root.querySelectorAll('.extra-menu-bar .script-panel-link').forEach((el) => el.classList.remove('active'));
-	win.root.querySelector('.extra-menu-bar [data-name="' + name.replace(/\s/g, '_') + '"]')?.classList.add('active');
+	$qsa(win.root, '.extra-menu-bar .script-panel-link').forEach((el) => el.classList.remove('active'));
+	$qs(win.root, '.extra-menu-bar [data-name="' + name.replace(/\s/g, '_') + '"]')?.classList.add('active');
 }
