@@ -13,6 +13,8 @@ export const createRenderScript = (config?: {
 	defaultDesktopLayout?: boolean;
 	/** 简洁布局开关的默认值（默认关闭） */
 	defaultSimpleLayout?: boolean;
+	/** 边缘吸附开关的默认值（默认开启） */
+	defaultEdgeMinimize?: boolean;
 }) =>
 	new Script({
 		name: config?.name || '窗口设置',
@@ -79,6 +81,16 @@ export const createRenderScript = (config?: {
 				},
 				defaultValue: config?.defaultSimpleLayout ?? false,
 				sync: true
+			},
+			edgeMinimize: {
+				label: '边缘吸附',
+				tag: 'input',
+				attrs: {
+					type: 'checkbox',
+					title: '窗口最小化并拖动到屏幕边缘时，自动收缩为小图标，点击即可还原'
+				},
+				defaultValue: config?.defaultEdgeMinimize ?? true,
+				sync: true
 			}
 			},
 		// 暴露给外部的方法
@@ -93,6 +105,11 @@ export const createRenderScript = (config?: {
 				 * 最小化窗口
 				 */
 				minimize: () => $win?.minimize(),
+				/**
+				 * 最小化窗口并吸附到屏幕边缘（显示为吸附图标，点击图标还原）
+				 * @param side 吸附边，默认取面板中心较近的一侧
+				 */
+				minimizeToEdge: (side?: 'left' | 'right') => $win?.minimizeToEdge(side),
 				/**
 				 * 将窗口最小化，并移动至窗口边缘
 				 */

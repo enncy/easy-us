@@ -17,6 +17,13 @@ const tlMaximizeSvg =
 const tlCloseSvg =
 	'<svg width="12" height="12" viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor"/></svg>';
 
+/** 边缘吸附范围：视口左右各 100px */
+const EDGE_WIDTH = 100;
+/** 吸附图标尺寸（px），与样式表 .edge-minimize 宽高一致 */
+const EDGE_ICON_SIZE = 64;
+/** 吸附过渡动画时长（ms），与 .edge-snapping 的 transition 一致 */
+const EDGE_SNAP_ANIMATION_MS = 250;
+
 /**
  * 窗口布局功能样式（仿桌面软件布局 / 简洁布局）。
  * 仅保留必须由库保证存在的功能样式（窗口控制动画、简洁布局隐藏规则），
@@ -129,6 +136,18 @@ export type CustomWindowRenderConfig = {
 		 * 简洁布局：隐藏 $menu 快捷菜单入口、脚本面板的脚本名分隔符与提示区域
 		 */
 		simpleLayout?: boolean;
+		/**
+		 * 边缘吸附：窗口最小化并靠近屏幕左右边缘时，收缩为吸附图标（点击图标还原窗口）
+		 */
+		edgeMinimize?: boolean;
+		/**
+		 * 吸附图标内容（HTML 字符串或元素），未提供时使用默认圆点图标
+		 */
+		edgeIcon?: string | HTMLElement;
+		/**
+		 * 吸附图标下方显示的版本号小字
+		 */
+		edgeIconVersion?: string;
 	};
 	store: {
 		getVisual(): VisualType;
@@ -170,6 +189,13 @@ export class CustomWindow {
 		title: '标题栏-可拖动区域',
 		style: { display: 'flex', width: '100%' }
 	});
+
+	/** 边缘吸附：程序化吸附进行中（防止位置回调重入） */
+	private edgeSnapping = false;
+	/** 边缘吸附：头部拖动进行中（用于拖放高亮区域显示） */
+	private edgeHeaderDragging = false;
+	/** 边缘吸附：拖放高亮区域元素 */
+	private edgeDropZone?: HTMLElement;
 
 	/** 默认值 */
 	defaults = {
@@ -235,6 +261,8 @@ export class CustomWindow {
 			this.container.style.top = pos.y + 'px';
 			const positionHandler = () => {
 				config.store.setPosition(this.container.offsetLeft, this.container.offsetTop);
+				// 拖动结束后进行边缘吸附判定
+				this.updateEdgeMode();
 			};
 
 			// 仅菜单栏区域可拖动
@@ -333,6 +361,10 @@ export class CustomWindow {
 		handlePosition();
 		// 初始化字体大小
 		this.setFontSize(config.render.fontsize);
+		// 初始化边缘吸附（图标元素与拖拽/拖放区监听，初始判定在挂载后进行）
+		if (config.render.edgeMinimize) {
+			this.initEdgeMinimize();
+		}
 	}
 
 	private async rerender(urls: string[], currentPanelName: string) {
@@ -507,27 +539,21 @@ export class CustomWindow {
 
 	/**
 	 * 桌面布局：最小化并移动至屏幕最左侧（最小化/关闭按钮共用）。
-	 * 最小化状态下窗口仅保留标题栏，贴合屏幕左边缘形成吸附图标形态，可点击最小化按钮还原。
+	 * 最小化状态下窗口进入吸附图标形态，可点击图标或最小化按钮还原。
 	 */
 	private requestMinimizeToEdge(animClass: string, duration: number) {
-		// 记录最小化前位置，还原时恢复
-		const pos = this.config.store.getPosition();
-		this.preMinimizePosition = pos;
 		this.container.classList.add(animClass);
 		setTimeout(() => {
 			this.container.classList.remove(animClass);
-			// 让面板中心点恰好落在屏幕左边缘（面板半探出屏外），
-			// 以中心点为吸附判定的边缘吸附功能（如 ocsjs edge-minimize）才能命中并接管为吸附图标态
-			const edgeX = -Math.floor(this.container.offsetWidth / 2);
-			this.config.store.setPosition(edgeX, pos.y);
-			this.container.style.left = edgeX + 'px';
-			this.container.style.top = pos.y + 'px';
-			this.setVisual('minimize');
+			this.minimizeToEdge('left');
 		}, duration);
 	}
 
-	/** 桌面布局：从屏幕左边缘的最小化状态还原窗口（恢复原位置并播放恢复动画） */
-	private restoreFromMinimize() {
+	/**
+	 * 还原窗口：恢复最小化前位置（无记录时收拢进视口），可选播放恢复动画。
+	 * 桌面布局最小化按钮与吸附图标点击共用。
+	 */
+	private restoreFromMinimize(animate = true) {
 		const pos = this.preMinimizePosition;
 		if (pos) {
 			this.config.store.setPosition(pos.x, pos.y);
@@ -536,8 +562,256 @@ export class CustomWindow {
 			this.preMinimizePosition = undefined;
 		}
 		this.setVisual('normal');
-		this.container.classList.add('desktop-anim-restore');
-		setTimeout(() => this.container.classList.remove('desktop-anim-restore'), 240);
+		if (!pos) {
+			// 展开为正常尺寸后（下一帧待样式生效），校正位置保证面板完整显示在屏幕内
+			requestAnimationFrame(() => this.ensurePanelInViewport());
+		}
+		if (animate) {
+			this.container.classList.add('desktop-anim-restore');
+			setTimeout(() => this.container.classList.remove('desktop-anim-restore'), 240);
+		}
+	}
+
+	/** 切换边缘吸附（窗口最小化并靠近屏幕边缘时显示吸附图标） */
+	setEdgeMinimize(enabled: boolean) {
+		this.config.render.edgeMinimize = enabled;
+		if (enabled) {
+			this.updateEdgeMode();
+		} else {
+			this.container.classList.remove('edge-minimize', 'edge-left', 'edge-right');
+			this.hideEdgeDropZone();
+		}
+	}
+
+	/**
+	 * 最小化窗口并吸附到屏幕边缘（进入图标吸附模式）。
+	 * @param side 吸附边，默认取面板中心较近的一侧
+	 */
+	minimizeToEdge(side?: 'left' | 'right') {
+		// 记录最小化前位置，还原时恢复
+		this.preMinimizePosition = this.config.store.getPosition();
+		const clientWidth = document.documentElement.clientWidth;
+		const targetSide =
+			side ??
+			(this.container.offsetLeft + this.container.offsetWidth / 2 <= clientWidth / 2 ? 'left' : 'right');
+		const snappedX = targetSide === 'left' ? 0 : clientWidth - EDGE_ICON_SIZE;
+		const y = this.container.offsetTop;
+		this.setVisual('minimize');
+		// 加图标类与吸附在同一次调用内完成，避免分步时序导致"吸附了但不变图标"
+		this.container.classList.add('edge-minimize');
+		this.container.classList.remove('edge-left', 'edge-right');
+		this.container.classList.add(`edge-${targetSide}`);
+		// 吸附后头部被隐藏，悬停其上的 tooltip 气泡不会触发 mouseleave 而残留显示，强制隐藏
+		$ui.hideTooltip();
+		this.config.store.setPosition(snappedX, y);
+		this.container.style.left = snappedX + 'px';
+		this.container.style.top = y + 'px';
+	}
+
+	/**
+	 * 边缘吸附判定：窗口为 minimize 状态且面板中心点位于视口左右吸附范围内时，
+	 * 进入图标吸附模式（隐藏头部、仅显示图标）；否则退出图标模式，恢复普通最小化头部。
+	 */
+	updateEdgeMode() {
+		// 未连接文档时布局尺寸不可用，跳过判定（初始判定在挂载后进行）
+		if (!this.config.render.edgeMinimize || this.edgeSnapping || !this.container.isConnected) {
+			return;
+		}
+		const container = this.container;
+		const clientWidth = document.documentElement.clientWidth;
+		// 以面板中心点判定：避免宽面板仅边缘擦过吸附区就触发吸附
+		const centerX = container.offsetLeft + container.offsetWidth / 2;
+		const side =
+			this.config.store.getVisual() !== 'minimize'
+				? undefined
+				: centerX <= EDGE_WIDTH
+				? 'left'
+				: centerX >= clientWidth - EDGE_WIDTH
+				? 'right'
+				: undefined;
+
+		if (side) {
+			const snappedX = side === 'left' ? 0 : clientWidth - EDGE_ICON_SIZE;
+			container.classList.add('edge-minimize');
+			container.classList.remove('edge-left', 'edge-right');
+			container.classList.add(`edge-${side}`);
+			// 吸附后头部被隐藏，悬停其上的 tooltip 气泡不会触发 mouseleave 而残留显示，强制隐藏
+			$ui.hideTooltip();
+			if (container.offsetLeft !== snappedX) {
+				// 吸附到边缘并持久化位置（刷新后重新判定可自动恢复），附带过渡动画
+				this.edgeSnapping = true;
+				container.classList.add('edge-snapping');
+				this.config.store.setPosition(snappedX, container.offsetTop);
+				container.style.left = snappedX + 'px';
+				setTimeout(() => {
+					container.classList.remove('edge-snapping');
+					this.edgeSnapping = false;
+				}, EDGE_SNAP_ANIMATION_MS);
+			}
+		} else {
+			container.classList.remove('edge-minimize', 'edge-left', 'edge-right');
+		}
+	}
+
+	/** 初始化边缘吸附：挂载图标元素、图标拖拽、拖放高亮区域与视口缩放监听 */
+	private initEdgeMinimize() {
+		const icon = this.config.render.edgeIcon;
+		const edgeIcon = $ui.tooltip(
+			h(
+				'div',
+				{ className: 'edge-minimize-icon', title: '点击展开窗口，或沿边缘拖动' },
+				(el) => {
+					if (icon instanceof HTMLElement) {
+						el.append(icon);
+					} else if (icon) {
+						el.innerHTML = icon;
+					} else {
+						el.append(h('span', { className: 'edge-minimize-dot' }));
+					}
+				}
+			)
+		);
+		// 图标下方显示版本号小字，便于从截图中识别当前版本
+		if (this.config.render.edgeIconVersion) {
+			edgeIcon.append(h('span', { className: 'edge-minimize-version' }, `v${this.config.render.edgeIconVersion}`));
+		}
+		this.container.append(edgeIcon);
+		this.enableEdgeIconDraggable(edgeIcon);
+
+		// 拖放高亮区域：头部拖动进入吸附区域时显示，松手隐藏并直接判定一次
+		this.container.header.addEventListener('pointerdown', () => {
+			this.edgeHeaderDragging = true;
+		});
+		document.addEventListener('pointermove', (e) => {
+			if (this.edgeHeaderDragging) {
+				this.updateEdgeDropZone(e.clientX);
+			}
+		});
+		document.addEventListener('pointerup', () => {
+			if (this.edgeHeaderDragging) {
+				this.edgeHeaderDragging = false;
+				this.hideEdgeDropZone();
+				// 不依赖配置监听时序，松手直接判定
+				this.updateEdgeMode();
+			}
+		});
+		document.addEventListener('pointercancel', () => {
+			this.edgeHeaderDragging = false;
+			this.hideEdgeDropZone();
+		});
+		// 视口缩放时右侧吸附需重新对齐
+		window.addEventListener('resize', () => this.updateEdgeMode());
+	}
+
+	/** 创建（或返回已创建的）拖放高亮区域元素 */
+	private ensureEdgeDropZone(): HTMLElement {
+		if (!this.edgeDropZone) {
+			this.edgeDropZone = h('div', { className: 'edge-drop-zone' }, [
+				h('span', { className: 'edge-drop-zone-tip' }, '松手自动吸附')
+			]);
+			this.root.append(this.edgeDropZone);
+		}
+		return this.edgeDropZone;
+	}
+
+	/** 根据指针位置显示/隐藏拖放高亮区域（仅边缘吸附开启、minimize 状态且指针处于吸附区域时显示） */
+	private updateEdgeDropZone(clientX: number) {
+		// 边缘吸附关闭时不显示拖放高亮区域
+		if (!this.config.render.edgeMinimize) {
+			this.hideEdgeDropZone();
+			return;
+		}
+		const zone = this.ensureEdgeDropZone();
+		const clientWidth = document.documentElement.clientWidth;
+		const side =
+			this.config.store.getVisual() !== 'minimize'
+				? undefined
+				: clientX <= EDGE_WIDTH
+				? 'left'
+				: clientX >= clientWidth - EDGE_WIDTH
+				? 'right'
+				: undefined;
+		zone.classList.toggle('show', !!side);
+		zone.classList.toggle('zone-left', side === 'left');
+		zone.classList.toggle('zone-right', side === 'right');
+	}
+
+	private hideEdgeDropZone() {
+		this.edgeDropZone?.classList.remove('show', 'zone-left', 'zone-right');
+	}
+
+	/**
+	 * 图标拖拽：
+	 * - 垂直拖动：沿吸附边缘上下移动
+	 * - 向内拖出吸附区域：退出图标模式，跟随指针自由移动（松手后若在区域外则保持普通最小化）
+	 * - 无位移点击：还原窗口
+	 */
+	private enableEdgeIconDraggable(icon: HTMLElement) {
+		icon.addEventListener('pointerdown', (e) => {
+			e.preventDefault();
+			e.stopPropagation();
+			const startX = e.clientX;
+			const startY = e.clientY;
+			const startTop = this.container.offsetTop;
+			const side: 'left' | 'right' = this.container.classList.contains('edge-right') ? 'right' : 'left';
+			let dragging = false;
+			let exited = false;
+
+			const onMove = (ev: PointerEvent) => {
+				if (!dragging && Math.hypot(ev.clientX - startX, ev.clientY - startY) > 6) {
+					dragging = true;
+				}
+				if (!dragging) {
+					return;
+				}
+				const clientWidth = document.documentElement.clientWidth;
+				// 向内越过吸附范围 + 图标宽度的阈值时退出图标模式
+				const outOfZone =
+					side === 'left'
+						? ev.clientX > EDGE_WIDTH + EDGE_ICON_SIZE
+						: ev.clientX < clientWidth - EDGE_WIDTH - EDGE_ICON_SIZE;
+				if (outOfZone && !exited) {
+					exited = true;
+					this.container.classList.remove('edge-minimize', 'edge-left', 'edge-right');
+				}
+				if (exited) {
+					this.container.style.left = ev.clientX - EDGE_ICON_SIZE / 2 + 'px';
+				}
+				this.container.style.top = Math.max(startTop + (ev.clientY - startY), 10) + 'px';
+			};
+			const onUp = () => {
+				document.removeEventListener('pointermove', onMove);
+				document.removeEventListener('pointerup', onUp);
+				if (dragging) {
+					// 持久化位置并重新判定（拖回吸附区域则重新吸附）
+					this.config.store.setPosition(this.container.offsetLeft, this.container.offsetTop);
+					this.updateEdgeMode();
+				} else {
+					this.restoreFromMinimize(false);
+				}
+			};
+			document.addEventListener('pointermove', onMove);
+			document.addEventListener('pointerup', onUp);
+		});
+	}
+
+	/**
+	 * 展开后校正面板位置：将面板完整收拢到视口内。
+	 * 吸附点位于屏幕边缘（如右侧 x=视口宽-64），直接展开会导致面板超出屏幕、只剩小部分区域可拖动。
+	 */
+	private ensurePanelInViewport() {
+		const clientWidth = document.documentElement.clientWidth;
+		const clientHeight = document.documentElement.clientHeight;
+		// top 与原生拖拽的下限保持一致（>= 10）
+		const maxX = Math.max(clientWidth - this.container.offsetWidth, 0);
+		const maxY = Math.max(clientHeight - this.container.offsetHeight, 10);
+		const x = Math.min(Math.max(this.container.offsetLeft, 0), maxX);
+		const y = Math.min(Math.max(this.container.offsetTop, 10), maxY);
+		if (x !== this.container.offsetLeft || y !== this.container.offsetTop) {
+			this.config.store.setPosition(x, y);
+			this.container.style.left = x + 'px';
+			this.container.style.top = y + 'px';
+		}
 	}
 
 	private async renderBody(currentPanelName: string) {
@@ -589,6 +863,8 @@ export class CustomWindow {
 			this.container.classList.add('normal');
 		}
 		this.config.store.setVisual(value);
+		// 可视状态变化后进行边缘吸附判定（minimize 且位于边缘时进入图标模式，否则退出）
+		this.updateEdgeMode();
 	}
 
 	/** 切换仿桌面软件布局（立即重渲染头部） */
@@ -770,6 +1046,8 @@ export class CustomWindow {
 	mount(parent: Element | HTMLElement | Document) {
 		// 随机位置插入操作面板到页面
 		parent.children[$.random(0, parent.children.length - 1)].after(this.wrapper);
+		// 挂载连接文档后进行初始边缘吸附判定（覆盖刷新后已持久化的吸附状态）
+		requestAnimationFrame(() => this.updateEdgeMode());
 	}
 }
 

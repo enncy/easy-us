@@ -25,6 +25,10 @@ export interface StartConfig {
 		title: string | HTMLElement;
 		styles: string[];
 		defaultPanelName: string;
+		/** 边缘吸附图标内容（HTML 字符串或元素），未提供时使用默认圆点图标 */
+		edgeIcon?: string | HTMLElement;
+		/** 边缘吸附图标下方显示的版本号小字 */
+		edgeIconVersion?: string;
 	};
 	onRender?: () => CustomWindow;
 	[x: string]: any;
@@ -241,7 +245,10 @@ async function mount(startConfig: StartConfig) {
 				switchPoint: RenderScript.cfg.switchPoint,
 				switchKey: 'o',
 				desktopLayout: RenderScript.cfg.desktopLayout,
-				simpleLayout: RenderScript.cfg.simpleLayout
+				simpleLayout: RenderScript.cfg.simpleLayout,
+				edgeMinimize: RenderScript.cfg.edgeMinimize,
+				edgeIcon: renderConfig.edgeIcon,
+				edgeIconVersion: renderConfig.edgeIconVersion
 				},
 			store: {
 				getPosition: () => {
@@ -283,6 +290,14 @@ async function mount(startConfig: StartConfig) {
 		RenderScript.onConfigChange('simpleLayout', (enabled) => {
 			win.setSimpleLayout(!!enabled);
 		});
+
+		RenderScript.onConfigChange('edgeMinimize', (enabled) => {
+			win.setEdgeMinimize(!!enabled);
+		});
+
+		// 外部直接写入位置/可视状态配置时（含跨标签页同步），同步进行边缘吸附判定
+		RenderScript.onConfigChange('visual', () => win.updateEdgeMode());
+		RenderScript.onConfigChange('x', () => win.updateEdgeMode());
 
 		$store.addTabChangeListener(
 			$const.TAB_URLS,
