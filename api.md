@@ -555,7 +555,7 @@ $message.error('错误');
 
 可选参数：`{ name?, matches?, defaultDesktopLayout?, defaultSimpleLayout?, defaultEdgeMinimize? }`，后三者分别设置「窗口样式」配置区中桌面样式、简洁布局、边缘吸附开关的默认值（前两者默认 `false`，边缘吸附默认 `true`）。
 
-`methods` 额外提供 `minimizeToEdge(side?: 'left' | 'right')`：最小化窗口并吸附到屏幕边缘（进入图标吸附模式，点击图标还原），`side` 缺省时取面板中心较近的一侧。`start()` 的 `renderConfig` 可通过 `edgeIcon`（HTML 字符串或元素，缺省为默认圆点）与 `edgeIconVersion` 自定义吸附图标内容。
+`methods` 额外提供 `minimizeToEdge(side?: 'left' | 'right')`：最小化窗口并吸附到屏幕边缘（进入图标吸附模式，点击图标还原），`side` 缺省时取面板中心较近的一侧。边缘吸附开关处于关闭状态时，该方法退化为普通最小化（保留标题栏）；开关重新开启时会自动初始化吸附图标与交互监听（重复切换不会产生重复图标）。`start()` 的 `renderConfig` 可通过 `edgeIcon`（HTML 字符串或元素，缺省为默认圆点）与 `edgeIconVersion` 自定义吸附图标内容。
 
 内置「窗口样式」配置区：
 
