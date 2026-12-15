@@ -1348,3 +1348,113 @@ container-element.desktop-layout {
 		}
 	}
 }
+/** ======================== 边缘吸附最小化图标模式（edgeMinimize） ======================== */
+/** 窗口最小化且面板中心点位于视口左右吸附范围内时，收缩为屏幕边缘的吸附图标。 */
+
+container-element .edge-minimize-icon {
+	display: none;
+}
+
+container-element.edge-minimize {
+	min-width: unset;
+	width: 64px;
+
+	header-element {
+		display: none;
+	}
+
+	/** 吸附状态下气泡消息显示在图标上方，并与图标左对齐
+	    （message-container 默认居中于面板，且 overflow 裁剪会导致其不可见） */
+	.message-container {
+		left: 0;
+		transform: none;
+	}
+
+	.edge-minimize-icon {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 2px;
+		width: 64px;
+		height: 64px;
+		cursor: pointer;
+		user-select: none;
+		touch-action: none;
+
+		svg {
+			width: 42px;
+			height: 42px;
+		}
+
+		/** 未提供自定义图标内容时的默认圆点 */
+		.edge-minimize-dot {
+			width: 42px;
+			height: 42px;
+			border-radius: 50%;
+			background: @primary;
+		}
+
+		.edge-minimize-version {
+			margin-top: 4px;
+			font-size: 11px;
+			font-weight: bold;
+			line-height: 1;
+			color: black;
+			white-space: nowrap;
+		}
+	}
+
+	&.edge-left {
+		border-radius: 0 12px 12px 0;
+	}
+	&.edge-right {
+		border-radius: 12px 0 0 12px;
+	}
+}
+
+/** 吸附过渡动画（仅在程序化吸附时临时添加） */
+container-element.edge-snapping {
+	transition:
+		left 0.2s ease,
+		top 0.2s ease;
+}
+
+/** 边缘拖放高亮区域（拖动最小化窗口进入吸附范围时显示） */
+.edge-drop-zone {
+	position: fixed;
+	top: 0;
+	bottom: 0;
+	width: 100px;
+	z-index: 99998;
+	pointer-events: none;
+	opacity: 0;
+	transition: opacity 0.15s ease;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+
+	.edge-drop-zone-tip {
+		writing-mode: vertical-rl;
+		font-size: 20px;
+		font-weight: bold;
+		letter-spacing: 6px;
+		color: fade(@primary, 90%);
+		text-shadow: 0 0 8px rgba(255, 255, 255, 0.9);
+		user-select: none;
+	}
+
+	&.show {
+		opacity: 1;
+	}
+	&.zone-left {
+		left: 0;
+		background: linear-gradient(to right, fade(@primary, 25%), transparent);
+		border-right: 2px solid fade(@primary, 60%);
+	}
+	&.zone-right {
+		right: 0;
+		background: linear-gradient(to left, fade(@primary, 25%), transparent);
+		border-left: 2px solid fade(@primary, 60%);
+	}
+}
