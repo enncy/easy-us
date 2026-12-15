@@ -239,7 +239,9 @@ async function mount(startConfig: StartConfig) {
 				defaultPanelName: renderConfig.defaultPanelName,
 				fontsize: RenderScript.cfg.fontsize,
 				switchPoint: RenderScript.cfg.switchPoint,
-				switchKey: 'o'
+				switchKey: 'o',
+				desktopLayout: RenderScript.cfg.desktopLayout,
+				simpleLayout: RenderScript.cfg.simpleLayout
 				},
 			store: {
 				getPosition: () => {
@@ -272,6 +274,14 @@ async function mount(startConfig: StartConfig) {
 
 		RenderScript.onConfigChange('fontsize', (fs) => {
 			win.setFontSize(fs);
+		});
+
+		RenderScript.onConfigChange('desktopLayout', (enabled) => {
+			win.setDesktopLayout(!!enabled);
+		});
+
+		RenderScript.onConfigChange('simpleLayout', (enabled) => {
+			win.setSimpleLayout(!!enabled);
 		});
 
 		$store.addTabChangeListener(
