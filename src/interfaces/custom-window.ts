@@ -373,6 +373,15 @@ export class CustomWindow {
 							const optionSelected = isCurrentPanel(project.name, script, currentPanelName);
 							const option = h('div', { className: 'dropdown-option' }, script.name);
 
+							// 仅简洁布局下提示区域被隐藏时，才将 notes 内容挂载到菜单项 tooltip，防止提示丢失
+							if (this.config.render.simpleLayout) {
+								const notes = String(script.cfg?.notes ?? script.configs?.notes?.defaultValue ?? '');
+								if (notes.trim()) {
+									option.title = notesToText(notes);
+									$ui.tooltip(option, 'bottom-left');
+								}
+							}
+
 							if (optionSelected) {
 								option.classList.add('active');
 							}
@@ -592,10 +601,11 @@ export class CustomWindow {
 		this.refreshPanel();
 	}
 
-	/** 切换简洁布局（隐藏 $menu 快捷菜单、脚本名分隔符与提示区域） */
+	/** 切换简洁布局（隐藏 $menu 快捷菜单、脚本名分隔符与提示区域，菜单项 notes tooltip 随之增删） */
 	setSimpleLayout(enabled: boolean) {
 		this.config.render.simpleLayout = enabled;
 		this.container.classList.toggle('simple-layout', enabled);
+		this.refreshPanel();
 	}
 
 	async changeRenderURLs(urls: string[]) {
@@ -772,6 +782,20 @@ function isCurrentPanel(projectName: string | undefined, script: ScriptIdentify,
 function isMacPlatform() {
 	const platform: string = (navigator as any).userAgentData?.platform || navigator.platform || '';
 	return /mac/i.test(platform);
+}
+
+/** 将脚本 notes HTML 转换为 tooltip 纯文本（li 按行拼接，其余取文本内容） */
+function notesToText(notesHtml: string): string {
+	const div = h('div');
+	div.innerHTML = notesHtml;
+	const items = div.querySelectorAll('li');
+	if (items.length) {
+		return Array.from(items)
+			.map((li) => li.textContent || '')
+			.filter((t) => t.trim())
+			.join('\n');
+	}
+	return (div.textContent || '').trim();
 }
 
 /** 兼容低版本浏览器 */
