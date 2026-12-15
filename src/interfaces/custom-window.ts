@@ -576,6 +576,9 @@ export class CustomWindow {
 	setEdgeMinimize(enabled: boolean) {
 		this.config.render.edgeMinimize = enabled;
 		if (enabled) {
+			if (!this.container.querySelector(':scope > .edge-minimize-icon')) {
+				this.initEdgeMinimize();
+			}
 			this.updateEdgeMode();
 		} else {
 			this.container.classList.remove('edge-minimize', 'edge-left', 'edge-right');
@@ -588,6 +591,9 @@ export class CustomWindow {
 	 * @param side 吸附边，默认取面板中心较近的一侧
 	 */
 	minimizeToEdge(side?: 'left' | 'right') {
+		if (!this.config.render.edgeMinimize) {
+			return this.minimize();
+		}
 		// 记录最小化前位置，还原时恢复
 		this.preMinimizePosition = this.config.store.getPosition();
 		const clientWidth = document.documentElement.clientWidth;
