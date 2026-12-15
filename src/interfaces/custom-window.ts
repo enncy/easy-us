@@ -9,6 +9,49 @@ const minimizeSvg =
 const expandSvg =
 	'<svg xmlns="http://www.w3.org/2000/svg" height="24" viewBox="0 0 24 24" width="24"><path d="M0 0h24v24H0V0z" fill="none"/><path d="M18 4H6c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 14H6V6h12v12z"/></svg>';
 
+/** win11 风格窗口控制按钮图标（12px） */
+const tlMinimizeSvg =
+	'<svg width="12" height="12" viewBox="0 0 10 10"><path d="M1 5.5h8" stroke="currentColor" stroke-width="1"/></svg>';
+const tlMaximizeSvg =
+	'<svg width="12" height="12" viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7" fill="none" stroke="currentColor"/></svg>';
+const tlCloseSvg =
+	'<svg width="12" height="12" viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor"/></svg>';
+
+/**
+ * 窗口布局功能样式（仿桌面软件布局 / 简洁布局）。
+ * 仅保留必须由库保证存在的功能样式（窗口控制动画、简洁布局隐藏规则），
+ * 视觉皮肤样式维护在 assets/less/style.less（编译产物 assets/css/style.css），随 renderConfig.styles 注入。
+ */
+const windowLayoutStyle = `
+/* 窗口控制动画（仿桌面软件布局） */
+container-element.desktop-anim-minimize {
+	transition: opacity 0.22s ease-in, transform 0.22s ease-in;
+	opacity: 0 !important;
+	transform: translateX(-100vw) scale(0.3) !important;
+	transform-origin: left center;
+	pointer-events: none;
+}
+container-element.desktop-anim-close {
+	transition: opacity 0.2s ease-in, transform 0.2s ease-in;
+	opacity: 0 !important;
+	transform: scale(0.5) !important;
+	transform-origin: center center;
+	pointer-events: none;
+}
+container-element.desktop-anim-restore {
+	animation: desktop-window-restore 0.22s ease-out;
+}
+@keyframes desktop-window-restore {
+	from { opacity: 0; transform: translateY(24px) scale(0.85); }
+	to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* 简洁布局：隐藏 $menu 快捷菜单入口、脚本名分隔符与提示区域 */
+container-element.simple-layout .extra-menu-bar { display: none !important; }
+container-element.simple-layout script-panel-element > .separator { display: none !important; }
+container-element.simple-layout script-panel-element > .notes { display: none !important; }
+`;
+
 export type ModalAttrs = Pick<
 	ModalElement,
 	| 'content'
@@ -78,6 +121,14 @@ export type CustomWindowRenderConfig = {
 		 * 字体大小
 		 */
 		fontsize: number;
+		/**
+		 * 仿桌面软件布局：第一行标题栏（标题 + 窗口控制按钮），第二行菜单（脚本下拉框），$menu 快捷菜单仍在第三行
+		 */
+		desktopLayout?: boolean;
+		/**
+		 * 简洁布局：隐藏 $menu 快捷菜单入口、脚本面板的脚本名分隔符与提示区域
+		 */
+		simpleLayout?: boolean;
 	};
 	store: {
 		getVisual(): VisualType;
@@ -105,13 +156,20 @@ export class CustomWindow {
 	/** 消息内容元素 */
 	messageContainer = h('div', { className: 'message-container' });
 	/** 菜单栏（可拖动区域），持久化元素以便绑定 tooltip 与拖动，重渲染时仅替换其子元素 */
-	menuBar = $ui.tooltip(
-		h('div', { className: 'header-menu-bar', title: '菜单栏-可拖动区域', style: { display: 'flex', width: '100%' } }),
-		// 提示显示在上方，防止挡住下拉框
-		'top'
-	);
+	menuBar = h('div', {
+		className: 'header-menu-bar',
+		title: '菜单栏-可拖动区域',
+		style: { display: 'flex', width: '100%' }
+	});
+
 	/** 额外的菜单栏 */
 	extraMenuBar = h('div', { className: 'extra-menu-bar' });
+	/** 桌面布局标题栏（可拖动区域），持久化元素以便绑定 tooltip 与拖动，重渲染时仅替换其子元素 */
+	titleBar = h('div', {
+		className: 'desktop-title-bar',
+		title: '标题栏-可拖动区域',
+		style: { display: 'flex', width: '100%' }
+	});
 
 	/** 默认值 */
 	defaults = {
@@ -151,6 +209,12 @@ export class CustomWindow {
 		const styles = config.render.styles.map((s: string) => h('style', s));
 		// 创建样式元素
 		this.container.append(...styles, this.messageContainer);
+		// 布局功能样式（仿桌面软件布局/简洁布局），库内置，追加在使用方样式之后
+		this.container.append(h('style', windowLayoutStyle));
+		// 应用初始布局类名
+		this.container.classList.toggle('desktop-layout', !!config.render.desktopLayout);
+		this.container.classList.toggle('desktop-mac-layout', !!config.render.desktopLayout && isMacPlatform());
+		this.container.classList.toggle('simple-layout', !!config.render.simpleLayout);
 
 		// 视口顶部固定气泡被移除时（定时关闭/手动关闭），重新布局剩余气泡的堆叠位置
 		new MutationObserver(() => this.layoutViewportTopMessages()).observe(this.messageContainer, { childList: true });
@@ -176,19 +240,31 @@ export class CustomWindow {
 			// 仅菜单栏区域可拖动
 			enableElementDraggable(this.menuBar, this.container, positionHandler);
 			enableElementTouchDraggable(this.menuBar, this.container, positionHandler);
+			// 桌面布局标题栏同样可拖动
+			enableElementDraggable(this.titleBar, this.container, positionHandler);
+			enableElementTouchDraggable(this.titleBar, this.container, positionHandler);
 		};
 
 		/** 处理面板可视状态 */
 		const handleVisible = () => {
-			window.addEventListener('click', (e) => {
-				// 三击以上重置位置
-				if (e.detail === Math.max(config.render.switchPoint, 3)) {
-					this.container.style.top = e.y + 'px';
-					this.container.style.left = e.x + 'px';
-					config.store.setPosition(e.x, e.y);
-					this.setVisual('normal');
-				}
-			});
+			// 捕获阶段监听：平台页面常对 click 调用 stopPropagation，冒泡阶段监听会收不到事件导致连点失效
+			window.addEventListener(
+				'click',
+				(e) => {
+					// 点击窗口自身不触发位置重置（composedPath 可穿透 Shadow DOM）
+					if (e.composedPath().includes(this.wrapper)) {
+						return;
+					}
+					// 连点 N 次（默认三次）重置位置
+					if (e.detail === Math.max(config.render.switchPoint, 3)) {
+						this.container.style.top = e.y + 'px';
+						this.container.style.left = e.x + 'px';
+						config.store.setPosition(e.x, e.y);
+						this.setVisual('normal');
+					}
+				},
+				{ capture: true }
+			);
 		};
 
 		/** 初始化跨域模态框系统 */
@@ -267,16 +343,14 @@ export class CustomWindow {
 	private initHeader(urls: string[], currentPanelName: string) {
 		/** 版本  */
 		const title = this.config.render.title;
-		const profile = $ui.tooltip(
-			h('div', { className: 'profile', title: '菜单栏（可拖动区域）' }, (el) => {
-				// 支持 HTMLElement 或 文本/HTML 字符串
-				if (title instanceof HTMLElement) {
-					el.append(title);
-				} else {
-					el.innerHTML = title || '无标题';
-				}
-			})
-		);
+		const profile = h('div', { className: 'profile', title: '菜单栏（可拖动区域）' }, (el) => {
+			// 支持 HTMLElement 或 文本/HTML 字符串
+			if (title instanceof HTMLElement) {
+				el.append(title);
+			} else {
+				el.innerHTML = title || '无标题';
+			}
+		});
 
 		const scriptDropdowns: DropdownElement[] = [];
 
@@ -330,30 +404,131 @@ export class CustomWindow {
 
 		/** 窗口是否最小化 */
 		const isMinimize = () => this.config.store.getVisual() === 'minimize';
-		/** 窗口状态切换按钮 */
-		const visualSwitcher = $ui.tooltip(
-			h('div', {
-				className: 'switch ',
-				title: isMinimize() ? '点击展开窗口' : '点击最小化窗口',
-				innerHTML: isMinimize() ? expandSvg : minimizeSvg,
-				onclick: () => {
-					this.setVisual(isMinimize() ? 'normal' : 'minimize');
-					visualSwitcher.title = isMinimize() ? '点击展开窗口' : '点击最小化窗口';
-					visualSwitcher.innerHTML = isMinimize() ? expandSvg : minimizeSvg;
-				}
-			})
-		);
-		this.container.header.visualSwitcher = visualSwitcher;
 
 		this.container.header.replaceChildren();
-		// menuBar 为持久元素，仅替换其子元素，保留 tooltip 与拖动绑定
-		this.menuBar.replaceChildren(profile, ...scriptDropdowns, this.container.header.visualSwitcher || '');
-		this.container.header.append(
-			h('div', { style: { width: '100%' } }, [
-				this.menuBar,
-				h('div', { style: { display: 'flex', width: '100%' } }, [this.extraMenuBar])
-			])
+
+		if (this.config.render.desktopLayout) {
+			// 仿桌面软件布局：第一行标题栏（标题 + 窗口控制按钮），第二行菜单（脚本下拉框），第三行为 $menu 快捷菜单（渲染逻辑不变）
+			this.container.header.visualSwitcher = undefined;
+			this.buildDesktopTitleBar(profile);
+			this.menuBar.replaceChildren(...scriptDropdowns);
+			this.container.header.append(
+				h('div', { style: { width: '100%' } }, [
+					this.titleBar,
+					this.menuBar,
+					h('div', { style: { display: 'flex', width: '100%' } }, [this.extraMenuBar])
+				])
+			);
+		} else {
+			/** 窗口状态切换按钮 */
+			const visualSwitcher = $ui.tooltip(
+				h('div', {
+					className: 'switch ',
+					title: isMinimize() ? '点击展开窗口' : '点击最小化窗口',
+					innerHTML: isMinimize() ? expandSvg : minimizeSvg,
+					onclick: () => {
+						this.setVisual(isMinimize() ? 'normal' : 'minimize');
+						visualSwitcher.title = isMinimize() ? '点击展开窗口' : '点击最小化窗口';
+						visualSwitcher.innerHTML = isMinimize() ? expandSvg : minimizeSvg;
+					}
+				})
+			);
+			this.container.header.visualSwitcher = visualSwitcher;
+
+			// menuBar 为持久元素，仅替换其子元素，保留 tooltip 与拖动绑定
+			this.menuBar.replaceChildren(profile, ...scriptDropdowns, this.container.header.visualSwitcher || '');
+			this.container.header.append(
+				h('div', { style: { width: '100%' } }, [
+					this.menuBar,
+					h('div', { style: { display: 'flex', width: '100%' } }, [this.extraMenuBar])
+				])
+			);
+		}
+	}
+
+	/** 最小化前位置（用于从屏幕左边缘还原窗口时恢复） */
+	private preMinimizePosition?: { x: number; y: number };
+
+	/**
+	 * 构建桌面布局标题栏（第一行）：标题 + 窗口控制按钮（traffic light）。
+	 * win 平台为 win11 风格（右侧矩形按钮），mac 平台为 macOS 风格（左侧圆形红绿灯）。
+	 */
+	private buildDesktopTitleBar(profile: HTMLElement) {
+		const isMac = isMacPlatform();
+		const isMinimize = () => this.config.store.getVisual() === 'minimize';
+
+		/** 最小化/还原按钮（最小化并移动至屏幕最左侧，贴合吸附图标形态） */
+		const minimizeBtn = h('div', { className: 'traffic-light tl-minimize' });
+		const updateMinimizeBtn = () => {
+			minimizeBtn.title = isMinimize() ? '还原' : '最小化';
+			minimizeBtn.innerHTML = isMac
+				? '<span class="tl-symbol">–</span>'
+				: `<span class="tl-icon">${tlMinimizeSvg}</span>`;
+		};
+		updateMinimizeBtn();
+		minimizeBtn.onclick = () => {
+			if (isMinimize()) {
+				this.restoreFromMinimize();
+			} else {
+				this.requestMinimizeToEdge('desktop-anim-minimize', 220);
+			}
+			updateMinimizeBtn();
+		};
+
+		/** 最大化按钮（无实际操作，仅模拟桌面布局控件） */
+		const maximizeBtn = h('div', { className: 'traffic-light tl-maximize', title: '最大化' });
+		maximizeBtn.innerHTML = isMac
+			? '<span class="tl-symbol">+</span>'
+			: `<span class="tl-icon">${tlMaximizeSvg}</span>`;
+
+		/** 关闭按钮（同最小化：最小化并移动至屏幕最左侧，播放 渐隐 + 原地缩小 的动画） */
+		const closeBtn = h('div', { className: 'traffic-light tl-close', title: '关闭' });
+		closeBtn.innerHTML = isMac ? '<span class="tl-symbol">✕</span>' : `<span class="tl-icon">${tlCloseSvg}</span>`;
+		closeBtn.onclick = () => this.requestMinimizeToEdge('desktop-anim-close', 200);
+
+		const trafficLights = h(
+			'div',
+			{ className: 'traffic-lights' },
+			// mac 顺序：关闭、最小化、最大化（左侧）；win11 顺序：最小化、最大化、关闭（右侧）
+			isMac ? [closeBtn, minimizeBtn, maximizeBtn] : [minimizeBtn, maximizeBtn, closeBtn]
 		);
+
+		this.titleBar.replaceChildren(...(isMac ? [trafficLights, profile] : [profile, trafficLights]));
+	}
+
+	/**
+	 * 桌面布局：最小化并移动至屏幕最左侧（最小化/关闭按钮共用）。
+	 * 最小化状态下窗口仅保留标题栏，贴合屏幕左边缘形成吸附图标形态，可点击最小化按钮还原。
+	 */
+	private requestMinimizeToEdge(animClass: string, duration: number) {
+		// 记录最小化前位置，还原时恢复
+		const pos = this.config.store.getPosition();
+		this.preMinimizePosition = pos;
+		this.container.classList.add(animClass);
+		setTimeout(() => {
+			this.container.classList.remove(animClass);
+			// 让面板中心点恰好落在屏幕左边缘（面板半探出屏外），
+			// 以中心点为吸附判定的边缘吸附功能（如 ocsjs edge-minimize）才能命中并接管为吸附图标态
+			const edgeX = -Math.floor(this.container.offsetWidth / 2);
+			this.config.store.setPosition(edgeX, pos.y);
+			this.container.style.left = edgeX + 'px';
+			this.container.style.top = pos.y + 'px';
+			this.setVisual('minimize');
+		}, duration);
+	}
+
+	/** 桌面布局：从屏幕左边缘的最小化状态还原窗口（恢复原位置并播放恢复动画） */
+	private restoreFromMinimize() {
+		const pos = this.preMinimizePosition;
+		if (pos) {
+			this.config.store.setPosition(pos.x, pos.y);
+			this.container.style.left = pos.x + 'px';
+			this.container.style.top = pos.y + 'px';
+			this.preMinimizePosition = undefined;
+		}
+		this.setVisual('normal');
+		this.container.classList.add('desktop-anim-restore');
+		setTimeout(() => this.container.classList.remove('desktop-anim-restore'), 240);
 	}
 
 	private async renderBody(currentPanelName: string) {
@@ -382,11 +557,16 @@ export class CustomWindow {
 	}
 
 	setFontSize(fontsize: number) {
-		this.container.style.font = `${fontsize}px  Menlo, Monaco, Consolas, 'Courier New', monospace`;
+		// 仿桌面软件布局使用桌面端常用字体渲染，默认布局保持等宽字体
+		const family = this.config.render.desktopLayout
+			? `'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif`
+			: `Menlo, Monaco, Consolas, 'Courier New', monospace`;
+		this.container.style.font = `${fontsize}px ${family}`;
 	}
 
 	setVisual(value: VisualType) {
-		this.container.className = '';
+		// 仅切换可视状态类名，保留布局类名（desktop-layout/simple-layout 等）
+		this.container.classList.remove('minimize', 'hidden', 'normal');
 		// 最小化
 		if (value === 'minimize') {
 			this.container.classList.add('minimize');
@@ -400,6 +580,22 @@ export class CustomWindow {
 			this.container.classList.add('normal');
 		}
 		this.config.store.setVisual(value);
+	}
+
+	/** 切换仿桌面软件布局（立即重渲染头部） */
+	setDesktopLayout(enabled: boolean) {
+		this.config.render.desktopLayout = enabled;
+		this.container.classList.toggle('desktop-layout', enabled);
+		this.container.classList.toggle('desktop-mac-layout', enabled && isMacPlatform());
+		// 桌面布局使用桌面常用字体渲染
+		this.setFontSize(this.config.render.fontsize);
+		this.refreshPanel();
+	}
+
+	/** 切换简洁布局（隐藏 $menu 快捷菜单、脚本名分隔符与提示区域） */
+	setSimpleLayout(enabled: boolean) {
+		this.config.render.simpleLayout = enabled;
+		this.container.classList.toggle('simple-layout', enabled);
 	}
 
 	async changeRenderURLs(urls: string[]) {
@@ -570,6 +766,12 @@ export class CustomWindow {
 /** 判断这个脚本是否为当前显示页面 */
 function isCurrentPanel(projectName: string | undefined, script: ScriptIdentify, currentPanelName: string) {
 	return projectName + '-' + script.name === currentPanelName || script.namespace === currentPanelName;
+}
+
+/** 是否为 macOS 平台（桌面布局使用 mac 风格红绿灯） */
+function isMacPlatform() {
+	const platform: string = (navigator as any).userAgentData?.platform || navigator.platform || '';
+	return /mac/i.test(platform);
 }
 
 /** 兼容低版本浏览器 */
