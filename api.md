@@ -553,16 +553,19 @@ $message.error('错误');
 
 创建渲染脚本（窗口设置脚本），提供 `methods: { pin, minimize, setPosition, normal }`，以及 `fontsize / switchPoint / visual` 等配置。
 
-可选参数：`{ name?, matches?, defaultDesktopLayout?, defaultSimpleLayout? }`，后两者分别设置「窗口样式」配置区中桌面样式、简洁布局开关的默认值（均默认 `false`）。
+可选参数：`{ name?, matches?, defaultDesktopLayout?, defaultSimpleLayout?, defaultEdgeMinimize? }`，后三者分别设置「窗口样式」配置区中桌面样式、简洁布局、边缘吸附开关的默认值（前两者默认 `false`，边缘吸附默认 `true`）。
+
+`methods` 额外提供 `minimizeToEdge(side?: 'left' | 'right')`：最小化窗口并吸附到屏幕边缘（进入图标吸附模式，点击图标还原），`side` 缺省时取面板中心较近的一侧。`start()` 的 `renderConfig` 可通过 `edgeIcon`（HTML 字符串或元素，缺省为默认圆点）与 `edgeIconVersion` 自定义吸附图标内容。
 
 内置「窗口样式」配置区：
 
 | 配置 | 说明 |
 |------|------|
 | `desktopLayout` 桌面样式 | 第一行绘制为桌面软件标题栏（标题 + 窗口控制按钮，macOS 下自动切换为 mac 风格红绿灯），`dropdown-element` 绘制到第二行菜单中（黑框白底原生菜单样式，hover 为 Electron 默认蓝底白字 `#0067c0`），第一行右侧（mac 为左侧）仅保留最小化/最大化/关闭控制；最小化与关闭按钮均将窗口最小化并移动至屏幕最左侧（最小化：渐隐 + 缩小移至左边缘；关闭：渐隐 + 原地缩小；最大化仅模拟控件），贴合吸附图标形态，点击最小化按钮可还原到原位置，也可用 ctrl+o 或连点屏幕调出；`$menu` 注册的快捷菜单仍在第三行渲染，逻辑不变。窗口同时模拟 win11 的圆角、边框与阴影，并使用桌面端常用字体（Segoe UI / PingFang SC / Microsoft YaHei）渲染。窗口控制动画与简洁布局的隐藏规则由库内联注入保证功能可用；视觉皮肤样式维护在 `assets/less/style.less`（编译产物 `assets/css/style.css`），未引入默认主题的自定义主题需自行补充皮肤 |
-| `simpleLayout` 简洁布局 | 隐藏 `$menu` 注册的快捷菜单入口、脚本面板的 separator + 脚本名、以及每个脚本 notes 配置对应的提示区域 |
+| `simpleLayout` 简洁布局 | 隐藏 `$menu` 注册的快捷菜单入口、脚本面板的 separator + 脚本名、以及每个脚本 notes 配置对应的提示区域（隐藏的提示会挂载到菜单项 tooltip 上防止丢失） |
+| `edgeMinimize` 边缘吸附 | 窗口最小化且面板中心点位于视口左右 100px 吸附范围内时，自动收缩为屏幕边缘的 64px 吸附图标（`edge-minimize` + `edge-left/right` 类，附 250ms 归位过渡）；图标支持点击还原、沿边缘垂直拖拽、向内拖出退出图标模式；拖动最小化窗口进入吸附区时显示"松手自动吸附"高亮区域 |
 
-两个开关均为复选框，默认关闭（通用布局），开启后立即生效并跨标签页同步。
+三个开关均为复选框，桌面样式/简洁布局默认关闭，边缘吸附默认开启，开启后立即生效并跨标签页同步。
 
 #### `modal(type, attrs, parent?)` 底层函数
 
